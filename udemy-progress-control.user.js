@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      2.3.0
-// @description  Automates complete Udemy course & section progression by seeking videos, with scoped sidebar section expansion and banner/modal auto-dismiss.
+// @version      2.4.0
+// @description  Automates complete Udemy course & section progression by seeking videos, with resilient SPA/hard navigation and sessionStorage auto-resume.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -302,6 +302,51 @@
     }
 
     /**
+     * Triggers robust navigation to a specific lecture link with full event simulation.
+     */
+    function triggerLectureNavigation(linkEl, targetHref) {
+        if (!linkEl) {
+            if (targetHref) window.location.href = targetHref;
+            return;
+        }
+
+        linkEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+        const target = linkEl.querySelector('span, div, p') || linkEl;
+        target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }));
+        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+        target.click();
+
+        if (target !== linkEl) {
+            linkEl.click();
+        }
+    }
+
+    /**
+     * Waits for SPA route change or falls back to direct URL navigation.
+     */
+    async function navigateToLecture(targetItem, timeoutMs = 4000) {
+        const linkEl = document.querySelector(`a[href*="/lecture/${targetItem.id}"]`);
+        triggerLectureNavigation(linkEl, targetItem.href);
+
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+            if (window.location.pathname.includes(`/lecture/${targetItem.id}`)) {
+                return true;
+            }
+            await sleep(200);
+        }
+
+        // SPA click did not navigate: perform direct navigation
+        console.warn(`[Udemy Progress Control] SPA click timed out for lecture ${targetItem.id}, navigating via URL...`);
+        window.location.href = targetItem.href;
+        await sleep(3000);
+        return false;
+    }
+
+    /**
      * Expands all collapsed section accordions STRICTLY within the curriculum sidebar.
      */
     async function expandAllSections() {
@@ -316,7 +361,6 @@
         );
 
         for (const btn of sectionButtons) {
-            // Strictly check that this is a section accordion header, NOT a menu / player / settings button
             const isSectionHeader =
                 btn.getAttribute('data-purpose')?.includes('section-title') ||
                 btn.querySelector('[data-purpose*="section-title"], [class*="section-title"]') ||
@@ -361,22 +405,21 @@
      * Automatically completes all lectures across the entire course.
      */
     async function autoCompleteEntireCourse() {
+        sessionStorage.setItem('upc_auto_running', 'course');
         setRunningState(true, '🚀 Starting course auto-complete...');
 
         try {
-            // 1. Expand only sidebar sections
             await expandAllSections();
 
-            // 2. Collect all lecture entries
             const lectures = getAllCourseLectureLinks();
             console.log(`[Udemy Progress Control] Found ${lectures.length} total lectures in course.`);
 
             if (lectures.length === 0) {
+                sessionStorage.removeItem('upc_auto_running');
                 setRunningState(false, '⚠️ No lectures found in sidebar');
                 return;
             }
 
-            // 3. Find starting index based on current URL
             const currentMatch = window.location.pathname.match(/\/lecture\/(\d+)/);
             const currentId = currentMatch ? currentMatch[1] : null;
             let startIndex = currentId ? lectures.findIndex((l) => l.id === currentId) : 0;
@@ -384,29 +427,20 @@
 
             console.log(`[Udemy Progress Control] Starting from index ${startIndex + 1}/${lectures.length}`);
 
-            // 4. Iterate from current lecture to the end
             for (let i = startIndex; i < lectures.length; i++) {
-                if (!isAutoRunning) break;
+                if (!isAutoRunning && sessionStorage.getItem('upc_auto_running') !== 'course') break;
 
                 const item = lectures[i];
                 setRunningState(true, `[${i + 1}/${lectures.length}] ${item.text.substring(0, 22)}...`);
 
-                // Check if we are already on this lecture
                 const onCurrentPage = window.location.pathname.includes(`/lecture/${item.id}`);
                 if (!onCurrentPage) {
-                    const linkEl = document.querySelector(`a[href*="/lecture/${item.id}"]`);
-                    if (linkEl) {
-                        linkEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                        linkEl.click();
-                    } else {
-                        window.location.href = item.href;
-                    }
-                    await sleep(2200);
+                    await navigateToLecture(item);
+                    await sleep(1800);
                 }
 
-                if (!isAutoRunning) break;
+                if (!isAutoRunning && sessionStorage.getItem('upc_auto_running') !== 'course') break;
 
-                // Complete video / item
                 await completeCurrentLecture();
                 await sleep(800);
                 dismissModalsAndBanners();
@@ -414,6 +448,7 @@
         } catch (err) {
             console.error('[Udemy Progress Control] Error during course auto-complete:', err);
         } finally {
+            sessionStorage.removeItem('upc_auto_running');
             const finishedMsg = isAutoRunning ? '✓ Course Finished!' : '⏹ Stopped';
             setRunningState(false, finishedMsg);
             setTimeout(() => updateStatus(''), 3500);
@@ -424,12 +459,12 @@
      * Automatically completes all lectures within a specific section.
      */
     async function autoPlaySection(sectionHeaderBtn, sectionIndex = 1) {
+        sessionStorage.setItem('upc_auto_running', `section_${sectionIndex}`);
         setRunningState(true, `Starting Section ${sectionIndex}...`);
 
         try {
             ensureCourseContentTabActive();
 
-            // Expand section if collapsed
             if (sectionHeaderBtn.getAttribute('aria-expanded') === 'false') {
                 sectionHeaderBtn.click();
                 await sleep(400);
@@ -451,29 +486,24 @@
             console.log(`[Udemy Progress Control] Section ${sectionIndex} has ${uniqueSectionLectures.length} lectures.`);
 
             if (uniqueSectionLectures.length === 0) {
+                sessionStorage.removeItem('upc_auto_running');
                 setRunningState(false, '⚠️ No lectures found in section');
                 return;
             }
 
             for (let i = 0; i < uniqueSectionLectures.length; i++) {
-                if (!isAutoRunning) break;
+                if (!isAutoRunning && !sessionStorage.getItem('upc_auto_running')?.startsWith('section_')) break;
 
                 const item = uniqueSectionLectures[i];
                 setRunningState(true, `Sec ${sectionIndex} [${i + 1}/${uniqueSectionLectures.length}] ${item.text.substring(0, 18)}...`);
 
                 const onCurrentPage = window.location.pathname.includes(`/lecture/${item.id}`);
                 if (!onCurrentPage) {
-                    const linkEl = sectionPanel.querySelector(`a[href*="/lecture/${item.id}"]`) || document.querySelector(`a[href*="/lecture/${item.id}"]`);
-                    if (linkEl) {
-                        linkEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                        linkEl.click();
-                    } else {
-                        window.location.href = item.href;
-                    }
-                    await sleep(2200);
+                    await navigateToLecture(item);
+                    await sleep(1800);
                 }
 
-                if (!isAutoRunning) break;
+                if (!isAutoRunning && !sessionStorage.getItem('upc_auto_running')?.startsWith('section_')) break;
 
                 await completeCurrentLecture();
                 await sleep(800);
@@ -482,6 +512,7 @@
         } catch (err) {
             console.error('[Udemy Progress Control] Error during section auto-play:', err);
         } finally {
+            sessionStorage.removeItem('upc_auto_running');
             const finishedMsg = isAutoRunning ? '✓ Section Finished!' : '⏹ Stopped';
             setRunningState(false, finishedMsg);
             setTimeout(() => updateStatus(''), 3000);
@@ -514,9 +545,10 @@
             });
 
             const stopBtn = createButton('⏹ Stop', 'upc-btn-stop', () => {
+                sessionStorage.removeItem('upc_auto_running');
                 setRunningState(false, '⏹ Stopping...');
             });
-            stopBtn.style.display = 'none';
+            stopBtn.style.display = isAutoRunning ? 'inline-flex' : 'none';
 
             const statusBadge = document.createElement('span');
             statusBadge.className = 'upc-status-badge';
@@ -560,7 +592,7 @@
     }
 
     /**
-     * Initializes the observer and monitoring loop for SPA navigation and modal dismissal.
+     * Initializes the observer, monitoring loop, and auto-resume from sessionStorage.
      */
     function init() {
         injectStyles();
@@ -578,7 +610,14 @@
             subtree: true,
         });
 
-        console.log('[Udemy Progress Control] v2.3.0 Engine initialized.');
+        // Auto-resume if active progression was interrupted by page reload
+        const savedAuto = sessionStorage.getItem('upc_auto_running');
+        if (savedAuto === 'course') {
+            console.log('[Udemy Progress Control] Resuming course auto-complete from sessionStorage...');
+            setTimeout(autoCompleteEntireCourse, 2000);
+        }
+
+        console.log('[Udemy Progress Control] v2.4.0 Engine initialized.');
     }
 
     if (document.readyState === 'loading') {
