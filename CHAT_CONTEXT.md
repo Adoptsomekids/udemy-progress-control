@@ -29,11 +29,11 @@
    - Section containers: `div[data-purpose^="section-panel-"]`, `div[data-purpose="section-panel"]`, `div[class*="section--section-panel"]`
    - Section accordion toggle buttons: `button[aria-expanded]`, `button[data-purpose*="section-title"]`
    - Lesson checkboxes: `input[type="checkbox"]` inside section elements
-3. **Video Fast-Forward & Completion Engine (v3.4.0)**:
-   - Strict Exact Button Selectors: removed ambiguous wildcard matches (`data-purpose*="next"`, `aria-label*="next"`) that accidentally matched the top 3-dots course menu (`next-options`) and player theater/expanded view buttons.
-   - Targeted Up Next Circular Play Button: clicks only the primary circular play button in `div[data-purpose="up-next"]` and ignores cancel buttons.
-   - Scoped Section Header Expansion: strictly checks `section-title` within `#ct-sidebar-scroll-container`.
-   - Native Player Next & Up Next Progression (`advanceToNext`): advances seamlessly using native Udemy player controls (`button[data-purpose="play-next-button"]`, `button[data-purpose="go-to-next-item"]`, `a[data-purpose="go-to-next-item"]`).
+3. **Video Fast-Forward & Completion Engine (v4.0.0)**:
+   - Deep Up Next Circular Overlay Clicker (`clickUpNextOverlayButton`): inspects video player overlays and header text matches to always find and click the circular play button.
+   - Multi-Layer React Synthetic Event Dispatch (`triggerSidebarLectureClick`): dispatches `mouseover` $\rightarrow$ `mousedown` $\rightarrow$ `click` $\rightarrow$ `mouseup` across the link, its title element, and container to trigger React Router navigation without full page reloads.
+   - SessionStorage State Recovery: saves `upc_auto_running` state across page transitions and hard redirects so the script never dies when navigating between lectures.
+   - Strict Exact Button Selectors: guarantees no accidental clicks on menus or theater mode.
    - Fast-path for already completed videos (`completeCurrentLecture`): skips redundant seek delays if the video is already at the end and immediately advances to the next lecture.
    - Zero-lag Performance Optimization: debounced MutationObserver (`scheduleAttachControls`, 300ms) with targeted sidebar root scoping.
    - State-Machine Progression Loop: explicit verification of current lecture ID, media readiness (`waitForMediaReady`), video seeking, "Up next" overlay click, and next lecture navigation.
@@ -58,5 +58,5 @@
 ## Current Status
 - Project scaffolded at `/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control`.
 - Added wildcard `@match` support for Udemy Business / organization subdomains (`ibm-learning.udemy.com`).
-- Version 3.4.0: Fixed accidental clicks on the 3-dots course options menu and theater/expanded view by enforcing strict exact selector matching.
-- Pushed to GitHub remote repository (`v3.4.0`).
+- Version 4.0.0: Deep Up Next button detection, multi-layer React synthetic event dispatch, and sessionStorage auto-resume across navigation.
+- Pushed to GitHub remote repository (`v4.0.0`).

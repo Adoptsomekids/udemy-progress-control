@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      3.4.0
-// @description  Automates complete Udemy course progression with strict, non-ambiguous player button selectors, Up Next circular play clicking, and clean UI execution.
+// @version      4.0.0
+// @description  Automates complete Udemy course progression by seeking videos, auto-clicking Up Next, multi-layer React navigation, and sessionStorage state persistence.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -19,7 +19,7 @@
     const CONFIG = {
         videoSeekMarginSec: 1.0,   // Seek to (duration - 1.0s) to trigger completion
         videoPlaybackSpeed: 2.0,   // Play at 2x for the final moment
-        waitAfterSeekMs: 1200,     // Wait for video playback to reach end & trigger "Up next"
+        waitAfterSeekMs: 1400,     // Wait for video playback to reach end & trigger "Up next"
         pageLoadTimeoutMs: 7000,   // Max time to wait for a lecture video to load
         pollIntervalMs: 200,
         btnClassPrefix: 'upc-btn',
@@ -192,27 +192,22 @@
     }
 
     /**
-     * Checks if the "Up next" autoplay overlay is currently visible.
-     */
-    function isUpNextOverlayVisible() {
-        const overlay = document.querySelector(
-            'div[class*="up-next"], div[data-purpose*="up-next"], [class*="up-next--container"], div[class*="end-screen"]'
-        );
-        return Boolean(overlay && overlay.offsetParent !== null);
-    }
-
-    /**
-     * Clicks the "Up next" autoplay overlay button if displayed on screen.
+     * Locates and clicks the "Up next" autoplay play button across all video overlay variations.
      */
     function clickUpNextOverlayButton() {
-        const upNextContainer = document.querySelector(
-            'div[data-purpose="up-next"], div[class*="up-next--container"], div[class*="up-next-overlay"], div[class*="up-next"]'
+        // 1. Direct selector inside video player overlay
+        const upNextOverlays = Array.from(
+            document.querySelectorAll(
+                'div[data-purpose="up-next"], div[class*="up-next"], div[class*="end-screen"], div[class*="autoplay"]'
+            )
         );
 
-        if (upNextContainer) {
+        for (const overlay of upNextOverlays) {
+            if (overlay.offsetParent === null) continue;
+
             const playBtn =
-                upNextContainer.querySelector('button[data-purpose="play-next-button"], button[data-purpose*="play"], button.ud-btn-primary') ||
-                Array.from(upNextContainer.querySelectorAll('button')).find((b) => !b.textContent?.toLowerCase().includes('cancel'));
+                overlay.querySelector('button[data-purpose="play-next-button"], button[data-purpose*="play"], button.ud-btn-primary') ||
+                Array.from(overlay.querySelectorAll('button')).find((b) => !b.textContent?.toLowerCase().includes('cancel'));
 
             if (playBtn) {
                 log('Clicking "Up next" circular autoplay button...');
@@ -221,11 +216,18 @@
             }
         }
 
-        const explicitNextBtn = document.querySelector('button[data-purpose="play-next-button"], button[data-purpose="next-lecture-button"]');
-        if (explicitNextBtn) {
-            log('Clicking explicit next lecture button...');
-            explicitNextBtn.click();
-            return true;
+        // 2. Search for any text container on screen that explicitly says "Up next"
+        const allSpansAndDivs = Array.from(document.querySelectorAll('div, p, span, h2, h3, h4'));
+        for (const el of allSpansAndDivs) {
+            if (el.children.length === 0 && el.textContent?.trim().toLowerCase() === 'up next') {
+                const parentBox = el.closest('div[class*="overlay"], div[class*="player"], div[data-purpose*="player"], div') || el.parentElement;
+                const playBtn = parentBox?.querySelector('button:not([class*="cancel"])');
+                if (playBtn) {
+                    log('Found and clicked "Up next" button by header text match...');
+                    playBtn.click();
+                    return true;
+                }
+            }
         }
 
         return false;
@@ -328,7 +330,6 @@
                     return;
                 }
 
-                // If non-video item (quiz / article), check for content
                 const nonVideoContent = document.querySelector('div[data-purpose="article-viewer"], button[data-purpose*="complete"]');
                 if (nonVideoContent) {
                     clearInterval(interval);
@@ -385,7 +386,7 @@
             // Await video completion or "Up next" overlay
             let waited = 0;
             while (waited < CONFIG.waitAfterSeekMs) {
-                if (video.ended || isUpNextOverlayVisible()) {
+                if (video.ended || document.querySelector('[class*="up-next"], [data-purpose*="up-next"]')) {
                     break;
                 }
                 await sleep(150);
@@ -412,25 +413,32 @@
     }
 
     /**
-     * Triggers robust navigation to a specific lecture link with full pointer simulation.
+     * Simulates deep multi-element React click events on a sidebar lecture link.
      */
-    function triggerLectureClick(linkEl, targetHref) {
+    function triggerSidebarLectureClick(linkEl, targetHref) {
         if (!linkEl) {
-            if (targetHref) window.location.href = targetHref;
+            if (targetHref) {
+                log(`No DOM link element, navigating directly to ${targetHref}`);
+                window.location.href = targetHref;
+            }
             return;
         }
 
         linkEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
-        const target = linkEl.querySelector('span, div, p') || linkEl;
-        target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
-        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-        target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }));
-        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-        target.click();
+        const elementsToClick = [
+            linkEl.querySelector('[data-purpose="item-title"]'),
+            linkEl.querySelector('span'),
+            linkEl.querySelector('div'),
+            linkEl,
+            linkEl.parentElement,
+        ].filter(Boolean);
 
-        if (target !== linkEl) {
-            linkEl.click();
+        for (const el of elementsToClick) {
+            el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+            el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+            el.click();
+            el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
         }
     }
 
@@ -517,16 +525,19 @@
         // 3. Try sidebar link
         if (nextLectureItem) {
             log(`Navigating to lecture ID: ${nextLectureItem.id}...`);
-            triggerLectureClick(nextLectureItem.element, nextLectureItem.href);
+            triggerSidebarLectureClick(nextLectureItem.element, nextLectureItem.href);
 
             const start = Date.now();
-            while (Date.now() - start < 3000) {
+            while (Date.now() - start < 2500) {
                 if (getCurrentLectureId() === nextLectureItem.id) {
                     return true;
                 }
                 await sleep(200);
             }
 
+            // Fallback: hard navigation (sessionStorage will resume automatically)
+            log(`Triggering hard URL navigation to ${nextLectureItem.href}...`);
+            sessionStorage.setItem('upc_auto_running', 'course');
             window.location.href = nextLectureItem.href;
             await sleep(3000);
             return true;
@@ -539,6 +550,7 @@
      * State machine engine that processes lectures sequentially across the entire course.
      */
     async function autoCompleteEntireCourse() {
+        sessionStorage.setItem('upc_auto_running', 'course');
         setRunningState(true, '🚀 Starting course auto-complete...');
         log('--- Course Auto-Complete Started ---');
 
@@ -556,9 +568,9 @@
                 await sleep(400);
                 dismissModalsAndBanners();
 
-                if (!isAutoRunning) break;
+                if (!isAutoRunning && sessionStorage.getItem('upc_auto_running') !== 'course') break;
 
-                // 2. Advance to next lecture using native player controls
+                // 2. Advance to next lecture using native player controls or sidebar
                 log(`[Lecture Step ${step}] Advancing to next...`);
                 const allLinks = await getAllCourseLectureLinks();
                 let nextItem = null;
@@ -584,6 +596,7 @@
             log(`Error during course auto-complete: ${err.message}`);
             console.error('[Udemy Progress Control] Error:', err);
         } finally {
+            sessionStorage.removeItem('upc_auto_running');
             const finishedMsg = isAutoRunning ? '✓ Course Finished!' : '⏹ Stopped';
             setRunningState(false, finishedMsg);
             setTimeout(() => updateStatus(''), 3500);
@@ -594,6 +607,7 @@
      * State machine engine that processes lectures within a specific section.
      */
     async function autoPlaySection(sectionHeaderBtn, sectionIndex = 1) {
+        sessionStorage.setItem('upc_auto_running', `section_${sectionIndex}`);
         setRunningState(true, `Starting Section ${sectionIndex}...`);
         log(`--- Section ${sectionIndex} Auto-Play Started ---`);
 
@@ -621,7 +635,6 @@
             log(`Section ${sectionIndex} has ${uniqueSectionLectures.length} lectures.`);
 
             if (uniqueSectionLectures.length === 0) {
-                // If section links are not in this panel, fall back to native player auto-advance for 15 steps
                 log('No links in panel, using native player auto-advance for section...');
                 for (let k = 0; k < 15; k++) {
                     if (!isAutoRunning) break;
@@ -635,18 +648,18 @@
             }
 
             for (let i = 0; i < uniqueSectionLectures.length; i++) {
-                if (!isAutoRunning) break;
+                if (!isAutoRunning && !sessionStorage.getItem('upc_auto_running')?.startsWith('section_')) break;
 
                 const item = uniqueSectionLectures[i];
                 log(`Sec ${sectionIndex} [${i + 1}/${uniqueSectionLectures.length}] ${item.text}`);
                 setRunningState(true, `Sec ${sectionIndex} [${i + 1}/${uniqueSectionLectures.length}] ${item.text.substring(0, 18)}...`);
 
                 if (getCurrentLectureId() !== item.id) {
-                    triggerLectureClick(item.element, item.href);
+                    triggerSidebarLectureClick(item.element, item.href);
                     await sleep(1500);
                 }
 
-                if (!isAutoRunning) break;
+                if (!isAutoRunning && !sessionStorage.getItem('upc_auto_running')?.startsWith('section_')) break;
 
                 await completeCurrentLecture();
                 await sleep(400);
@@ -661,6 +674,7 @@
         } catch (err) {
             log(`Error during section auto-play: ${err.message}`);
         } finally {
+            sessionStorage.removeItem('upc_auto_running');
             const finishedMsg = isAutoRunning ? '✓ Section Finished!' : '⏹ Stopped';
             setRunningState(false, finishedMsg);
             setTimeout(() => updateStatus(''), 3000);
@@ -691,6 +705,7 @@
             });
 
             const stopBtn = createButton('⏹ Stop', 'upc-btn-stop', () => {
+                sessionStorage.removeItem('upc_auto_running');
                 setRunningState(false, '⏹ Stopping...');
             });
             stopBtn.style.display = isAutoRunning ? 'inline-flex' : 'none';
@@ -750,7 +765,7 @@
     }
 
     /**
-     * Initializes the script.
+     * Initializes the script and resumes state if navigation occurred.
      */
     function init() {
         injectStyles();
@@ -768,7 +783,14 @@
             subtree: true,
         });
 
-        log('v3.4.0 Engine ready.');
+        // Auto-resume if active progression triggered a page navigation
+        const savedAuto = sessionStorage.getItem('upc_auto_running');
+        if (savedAuto === 'course') {
+            log('Resuming course progression after navigation...');
+            setTimeout(autoCompleteEntireCourse, 1800);
+        }
+
+        log('v4.0.0 Engine ready.');
     }
 
     if (document.readyState === 'loading') {
