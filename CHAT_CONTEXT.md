@@ -29,11 +29,12 @@
    - Section containers: `div[data-purpose^="section-panel-"]`, `div[data-purpose="section-panel"]`, `div[class*="section--section-panel"]`
    - Section accordion toggle buttons: `button[aria-expanded]`, `button[data-purpose*="section-title"]`
    - Lesson checkboxes: `input[type="checkbox"]` inside section elements
-3. **Video Fast-Forward & Completion Engine (v2.0.0)**:
-   - Targets HTML5 `<video>` element on the page, jumps `video.currentTime` to `(video.duration - 1.5s)`, and plays at 2x speed for the final second.
+3. **Video Fast-Forward & Completion Engine (v2.1.0)**:
+   - Targets HTML5 `<video>` element on the page, jumps `video.currentTime` to `(video.duration - 1.2s)`, and plays at 2x speed for the final second.
    - Triggers Udemy's native completion event and backend analytics beacon naturally, bypassing checkbox restrictions.
-   - Supports batch section automation (`processSection`) and full course automation (`processAllCourseSections`) with sequential navigation and safety timeouts.
-   - Includes article/quiz fallback (`button[data-purpose="mark-as-complete"]`).
+   - Auto-dismisses course review/rating popup prompts (`dismissRatingModal`) automatically ("Ask me later" / "Ask me at the end of the course").
+   - Advances sequentially across the course using native Next button detection and live sidebar links (immune to SPA DOM detachment).
+   - Strict single-mount enforcement eliminates duplicate buttons.
    - Includes real-time status feedback and an instant red `⏹ Stop` cancel button.
 4. **SPA & React Re-render Handling**:
    - `MutationObserver` watches DOM changes to dynamically inject control buttons when the sidebar loads or updates during route changes.
@@ -52,5 +53,5 @@
 ## Current Status
 - Project scaffolded at `/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control`.
 - Added wildcard `@match` support for Udemy Business / organization subdomains (`ibm-learning.udemy.com`).
-- Version 2.0.0: Re-architected engine around HTML5 Video fast-forwarding (`video.currentTime = duration - 1.5`), automated sequential navigation per section and per course, and interactive Stop controls.
-- Pushed to GitHub remote repository (`v2.0.0`).
+- Version 2.1.0: Fixed button duplication, implemented auto-dismissal for review/rating popups, and improved course auto-complete navigation via live DOM & native Next buttons.
+- Pushed to GitHub remote repository (`v2.1.0`).

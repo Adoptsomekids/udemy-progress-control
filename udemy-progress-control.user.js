@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      2.0.0
-// @description  Automatically completes Udemy lectures by fast-forwarding HTML5 videos to trigger native completion, with section & course batch automation.
+// @version      2.1.0
+// @description  Automatically completes Udemy lectures via HTML5 video fast-forwarding, robust sequential navigation, modal auto-dismiss, and zero-duplicate controls.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -17,11 +17,11 @@
     'use strict';
 
     const CONFIG = {
-        videoSeekMarginSec: 1.5,   // Seek to (duration - 1.5s) to trigger completion naturally
-        videoPlaybackSpeed: 2.0,   // Play at 2x for the final second
-        waitAfterSeekMs: 1800,     // Wait for video playback to finish and Udemy analytics to register
-        pageLoadTimeoutMs: 8000,   // Max time to wait for a lecture video to load
-        pollIntervalMs: 250,
+        videoSeekMarginSec: 1.2,   // Seek to (duration - 1.2s) to trigger completion
+        videoPlaybackSpeed: 2.0,   // Play at 2x for the final moment
+        waitAfterSeekMs: 1600,     // Wait for video playback to finish and telemetry to sync
+        pageLoadTimeoutMs: 7000,   // Max time to wait for a lecture video to load
+        pollIntervalMs: 200,
         btnClassPrefix: 'upc-btn',
     };
 
@@ -39,7 +39,7 @@
             .upc-btn-group {
                 display: flex;
                 gap: 6px;
-                margin: 6px 0;
+                margin: 4px 0;
                 align-items: center;
                 flex-wrap: wrap;
             }
@@ -105,6 +105,37 @@
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
     /**
+     * Automatically dismisses rating / review popups like "How would you rate your experience?".
+     */
+    function dismissRatingModal() {
+        const buttons = Array.from(document.querySelectorAll('button, a'));
+        for (const btn of buttons) {
+            const text = btn.textContent?.trim().toLowerCase() || '';
+            if (
+                text.includes('ask me later') ||
+                text.includes('ask me at the end') ||
+                text.includes('pregúntame más tarde') ||
+                text.includes('pregúntame al final')
+            ) {
+                console.log('[Udemy Progress Control] Auto-dismissing rating prompt modal...');
+                btn.click();
+                return true;
+            }
+        }
+
+        // Check for modal close buttons
+        const modalClose = document.querySelector(
+            'div[class*="modal"] button[data-purpose*="cancel"], div[class*="modal"] button[aria-label*="close" i], button[data-purpose="dont-ask-again"]'
+        );
+        if (modalClose) {
+            modalClose.click();
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
      * Updates status badge text across all control panels.
      */
     function updateStatus(text) {
@@ -164,6 +195,8 @@
         return new Promise((resolve) => {
             const start = Date.now();
             const interval = setInterval(() => {
+                dismissRatingModal();
+
                 const video = getVideoElement();
                 if (video && video.duration && !isNaN(video.duration) && video.duration > 0) {
                     clearInterval(interval);
@@ -191,12 +224,14 @@
      * Fast-forwards the current lecture video to the end to trigger native completion.
      */
     async function completeCurrentLecture() {
+        dismissRatingModal();
         updateStatus('⚡ Seeking video...');
+
         const video = await waitForVideoReady(4000);
 
         if (video && video.duration && !isNaN(video.duration)) {
             const targetTime = Math.max(0, video.duration - CONFIG.videoSeekMarginSec);
-            console.log(`[Udemy Progress Control] Fast-forwarding video to ${targetTime.toFixed(1)}s / ${video.duration.toFixed(1)}s`);
+            console.log(`[Udemy Progress Control] Seeking video to ${targetTime.toFixed(1)}s / ${video.duration.toFixed(1)}s`);
 
             video.currentTime = targetTime;
             video.playbackRate = CONFIG.videoPlaybackSpeed;
@@ -213,6 +248,7 @@
             }
 
             await sleep(CONFIG.waitAfterSeekMs);
+            dismissRatingModal();
             updateStatus('✓ Video completed!');
             return true;
         }
@@ -241,91 +277,96 @@
     }
 
     /**
-     * Checks if a section accordion is currently expanded.
+     * Finds Udemy's native "Go to next item" navigation button.
      */
-    function isSectionExpanded(sectionEl) {
-        const toggleBtn = sectionEl.querySelector('button[aria-expanded]');
-        if (toggleBtn) {
-            return toggleBtn.getAttribute('aria-expanded') === 'true';
-        }
-        const list = sectionEl.querySelector('ul, [role="region"], div[data-purpose*="item"]');
-        return Boolean(list && list.offsetHeight > 0);
-    }
+    function getNextLectureButton() {
+        const selectors = [
+            'button[data-purpose="go-to-next-item"]',
+            'button[data-purpose="next-lecture-button"]',
+            'a[data-purpose="go-to-next-item"]',
+            'button[data-purpose*="next"]',
+            'button[aria-label*="next" i]',
+            'a[aria-label*="next" i]',
+        ];
 
-    /**
-     * Expands a course section accordion.
-     */
-    async function ensureSectionExpanded(sectionEl) {
-        const toggleBtn = sectionEl.querySelector('button[aria-expanded], button[data-purpose*="section-title"], button[type="button"]');
-        if (!toggleBtn) return;
-
-        if (!isSectionExpanded(sectionEl)) {
-            toggleBtn.click();
-            await sleep(350);
-        }
-    }
-
-    /**
-     * Collects all lecture item links inside a section.
-     */
-    function getSectionLectureLinks(sectionEl) {
-        const links = Array.from(sectionEl.querySelectorAll('a[href*="/learn/lecture/"], a[data-purpose="item-title"], div[data-purpose*="item-container"] a'));
-        return links.filter((link) => link.href && link.href.includes('/learn/lecture/'));
-    }
-
-    /**
-     * Iterates through a list of lecture links and fast-forwards each video.
-     */
-    async function processLectureList(links, sectionLabel = '') {
-        for (let i = 0; i < links.length; i++) {
-            if (!isAutoRunning) {
-                console.log('[Udemy Progress Control] Automation stopped by user.');
-                break;
+        for (const sel of selectors) {
+            const btn = document.querySelector(sel);
+            if (btn && !btn.disabled && btn.offsetParent !== null) {
+                return btn;
             }
-
-            const link = links[i];
-            const title = link.textContent?.trim() || `Lecture ${i + 1}`;
-            setRunningState(true, `${sectionLabel} [${i + 1}/${links.length}] ${title.substring(0, 20)}...`);
-
-            // Scroll into view & click lecture link
-            link.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            link.click();
-
-            // Wait for video player or content to load
-            await sleep(1200);
-
-            if (!isAutoRunning) break;
-
-            // Fast-forward video to finish
-            await completeCurrentLecture();
-            await sleep(600);
         }
+        return null;
     }
 
     /**
-     * Automatically completes all lectures inside a single section.
+     * Finds the next lecture link directly in the sidebar curriculum list.
      */
-    async function processSection(sectionEl, sectionIndex = 1, totalSections = 1) {
-        await ensureSectionExpanded(sectionEl);
-        await sleep(200);
+    function findNextSidebarLectureLink() {
+        const currentItem = document.querySelector('[class*="item--current"], [aria-current="true"], [data-purpose*="current"]');
+        if (!currentItem) return null;
 
-        const links = getSectionLectureLinks(sectionEl);
-        console.log(`[Udemy Progress Control] Section ${sectionIndex} has ${links.length} lectures.`);
+        // Try next sibling in current section list
+        let nextSibling = currentItem.nextElementSibling;
+        while (nextSibling) {
+            const link = nextSibling.querySelector('a[href*="/learn/lecture/"]') || (nextSibling.tagName === 'A' ? nextSibling : null);
+            if (link) return link;
+            nextSibling = nextSibling.nextElementSibling;
+        }
 
-        if (links.length === 0) return;
+        // Try first link of next section
+        const currentSection = currentItem.closest('[data-purpose^="section-panel-"], [class*="section-panel"], .ud-accordion-panel');
+        if (currentSection) {
+            let nextSection = currentSection.nextElementSibling;
+            while (nextSection) {
+                const link = nextSection.querySelector('a[href*="/learn/lecture/"]');
+                if (link) return link;
+                nextSection = nextSection.nextElementSibling;
+            }
+        }
 
-        await processLectureList(links, `Sec ${sectionIndex}/${totalSections}`);
+        return null;
     }
 
     /**
      * Automatically completes all lectures across the entire course.
      */
-    async function processAllCourseSections(sections) {
-        setRunningState(true, 'Starting Course Auto-Complete...');
+    async function autoCompleteEntireCourse() {
+        setRunningState(true, '🚀 Starting course auto-complete...');
+        let step = 1;
+        const maxSteps = 600; // Safety cap
+
         try {
-            for (let i = 0; i < sections.length; i++) {
+            while (isAutoRunning && step <= maxSteps) {
+                dismissRatingModal();
+
+                // 1. Complete current lecture video
+                updateStatus(`[Step ${step}] Completing lecture...`);
+                await completeCurrentLecture();
+                await sleep(800);
+
                 if (!isAutoRunning) break;
-                await processSection(sections[i], i + 1, sections.length);
+                dismissRatingModal();
+
+                // 2. Advance to next lecture
+                const nextBtn = getNextLectureButton();
+                if (nextBtn) {
+                    updateStatus(`[Step ${step}] Next lecture...`);
+                    nextBtn.click();
+                    step++;
+                    await sleep(1800);
+                } else {
+                    const nextLink = findNextSidebarLectureLink();
+                    if (nextLink) {
+                        updateStatus(`[Step ${step}] Next via sidebar...`);
+                        nextLink.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        nextLink.click();
+                        step++;
+                        await sleep(1800);
+                    } else {
+                        console.log('[Udemy Progress Control] Reached end of course.');
+                        break;
+                    }
+                }
             }
         } catch (err) {
             console.error('[Udemy Progress Control] Error during course auto-complete:', err);
@@ -337,46 +378,60 @@
     }
 
     /**
-     * Collects section container elements using resilient selectors.
+     * Automatically completes all lectures within a specific section.
      */
-    function getSectionElements() {
-        const selectors = [
-            'div[data-purpose^="section-panel-"]',
-            'div[data-purpose="section-panel"]',
-            'div[class*="section--section-panel"]',
-            'div.ud-accordion-panel',
-            'div[class*="section-panel"]',
-            '#ct-sidebar-scroll-container div[data-purpose="curriculum-section-container"] > div',
-            'div[data-purpose="curriculum-section-container"] > div'
-        ];
+    async function autoPlaySection(sectionEl, sectionIndex = 1) {
+        setRunningState(true, `Starting Section ${sectionIndex}...`);
 
-        for (const selector of selectors) {
-            const els = Array.from(document.querySelectorAll(selector));
-            const valid = els.filter((el) => el.querySelector('button[aria-expanded], [data-purpose*="section-title"], h3, h4'));
-            if (valid.length > 0) return valid;
+        try {
+            // Expand section accordion
+            const toggleBtn = sectionEl.querySelector('button[aria-expanded], button[data-purpose*="section-title"], button[type="button"]');
+            if (toggleBtn && toggleBtn.getAttribute('aria-expanded') !== 'true') {
+                toggleBtn.click();
+                await sleep(350);
+            }
+
+            const links = Array.from(sectionEl.querySelectorAll('a[href*="/learn/lecture/"]'));
+            console.log(`[Udemy Progress Control] Section ${sectionIndex} has ${links.length} lectures.`);
+
+            for (let i = 0; i < links.length; i++) {
+                if (!isAutoRunning) break;
+
+                const link = links[i];
+                const title = link.textContent?.trim() || `Lecture ${i + 1}`;
+                setRunningState(true, `Sec ${sectionIndex} [${i + 1}/${links.length}] ${title.substring(0, 18)}...`);
+
+                link.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                link.click();
+                await sleep(1400);
+
+                if (!isAutoRunning) break;
+                await completeCurrentLecture();
+                await sleep(600);
+            }
+        } catch (err) {
+            console.error('[Udemy Progress Control] Error during section auto-play:', err);
+        } finally {
+            const finishedMsg = isAutoRunning ? '✓ Section Finished!' : '⏹ Stopped';
+            setRunningState(false, finishedMsg);
+            setTimeout(() => updateStatus(''), 2500);
         }
-
-        const btns = Array.from(document.querySelectorAll('button[aria-expanded][data-purpose*="section-title"], button[aria-expanded]'));
-        if (btns.length > 0) {
-            return btns.map((btn) => btn.closest('[class*="section"], [data-purpose*="section"], .ud-accordion-panel') || btn.parentElement).filter(Boolean);
-        }
-
-        return [];
     }
 
     /**
-     * Mounts custom action buttons to the course sidebar and individual sections.
+     * Mounts custom action buttons to the course sidebar and individual sections with zero duplicates.
      */
     function attachControls() {
+        dismissRatingModal();
+
         const sidebar = document.querySelector('section[data-purpose="sidebar"], div[data-purpose="curriculum-section-container"]');
         if (!sidebar) return;
 
-        // 1. Course-level buttons
-        const courseActionsHeader = document.querySelector('section[data-purpose="sidebar"] > div, #ct-sidebar-scroll-container') || sidebar;
-        if (courseActionsHeader && !courseActionsHeader.querySelector('[data-upc-course-controls]')) {
+        // 1. Course-level buttons (Strict Single Mount via ID)
+        if (!document.getElementById('upc-course-controls-bar')) {
             const courseGroup = document.createElement('div');
+            courseGroup.id = 'upc-course-controls-bar';
             courseGroup.className = 'upc-btn-group';
-            courseGroup.setAttribute('data-upc-course-controls', 'true');
             courseGroup.style.padding = '8px 16px';
             courseGroup.style.borderBottom = '1px solid #d1d7dc';
 
@@ -385,8 +440,7 @@
             });
 
             const autoCourseBtn = createButton('🚀 Auto-Complete Course', 'upc-btn-secondary', () => {
-                const currentSections = getSectionElements();
-                processAllCourseSections(currentSections);
+                autoCompleteEntireCourse();
             });
 
             const stopBtn = createButton('⏹ Stop', 'upc-btn-stop', () => {
@@ -402,46 +456,47 @@
             courseGroup.appendChild(stopBtn);
             courseGroup.appendChild(statusBadge);
 
-            courseActionsHeader.insertBefore(courseGroup, courseActionsHeader.firstChild);
+            const mountParent = document.querySelector('section[data-purpose="sidebar"] > div, #ct-sidebar-scroll-container') || sidebar;
+            mountParent.insertBefore(courseGroup, mountParent.firstChild);
         }
 
-        // 2. Section-level buttons
-        const sections = getSectionElements();
-        sections.forEach((section, idx) => {
-            if (section.querySelector('[data-upc-section-controls]')) return;
+        // 2. Section-level buttons (Target explicit section headers only)
+        const sectionHeaders = Array.from(
+            document.querySelectorAll('button[data-purpose*="section-title"], button[aria-expanded][id^="accordion-panel-title-"]')
+        );
+
+        sectionHeaders.forEach((headerBtn, idx) => {
+            const sectionPanel = headerBtn.closest('[data-purpose^="section-panel-"], [class*="section-panel"], .ud-accordion-panel') || headerBtn.parentElement;
+            if (!sectionPanel) return;
+
+            // Prevent duplicate section buttons
+            if (sectionPanel.querySelector('[data-upc-section-controls]')) return;
 
             const sectionGroup = document.createElement('div');
             sectionGroup.className = 'upc-btn-group';
             sectionGroup.setAttribute('data-upc-section-controls', 'true');
-            sectionGroup.style.padding = '4px 8px';
+            sectionGroup.style.padding = '2px 8px';
 
-            const autoSectionBtn = createButton('▶ Auto-Play Section', 'upc-btn-primary', async () => {
-                setRunningState(true, `Starting Section ${idx + 1}...`);
-                try {
-                    await processSection(section, idx + 1, sections.length);
-                } finally {
-                    setRunningState(false, '✓ Section Finished');
-                    setTimeout(() => updateStatus(''), 2500);
-                }
+            const autoSectionBtn = createButton('▶ Auto-Play Section', 'upc-btn-primary', () => {
+                autoPlaySection(sectionPanel, idx + 1);
             });
 
             sectionGroup.appendChild(autoSectionBtn);
 
-            const headerEl = section.querySelector('button') || section.firstElementChild;
-            if (headerEl && headerEl.parentNode) {
-                headerEl.parentNode.insertBefore(sectionGroup, headerEl.nextSibling);
-            } else {
-                section.appendChild(sectionGroup);
-            }
+            // Insert directly after the header button
+            headerBtn.parentNode.insertBefore(sectionGroup, headerBtn.nextSibling);
         });
     }
 
     /**
-     * Initializes the observer and monitoring loop for SPA navigation.
+     * Initializes the observer and monitoring loop for SPA navigation and modal dismissal.
      */
     function init() {
         injectStyles();
         attachControls();
+
+        // Continuous lightweight watcher for rating modal auto-dismissal
+        setInterval(dismissRatingModal, 1500);
 
         const observer = new MutationObserver(() => {
             attachControls();
@@ -452,7 +507,7 @@
             subtree: true,
         });
 
-        console.log('[Udemy Progress Control] v2.0.0 Video Seeker Engine initialized.');
+        console.log('[Udemy Progress Control] v2.1.0 Engine initialized.');
     }
 
     if (document.readyState === 'loading') {

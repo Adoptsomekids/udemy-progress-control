@@ -15,6 +15,9 @@ This userscript solves that by injecting automated playback controls:
 ## Key Features & Architecture
 
 - **Native Video Event Triggering**: Fast-forwards HTML5 `<video>` tags so that Udemy's native video player and backend analytics naturally mark the lecture as 100% completed.
+- **Auto-Dismiss Rating Prompts**: Automatically dismisses "How would you rate your experience?" popup modals ("Ask me later" / "Ask me at the end of the course") without user intervention.
+- **Robust Sequential Navigation**: Advances lecture by lecture using live DOM queries and native Next buttons, preventing stale reference errors during SPA transitions.
+- **Zero Duplicate Controls**: Strict single-mount enforcement using unique container IDs and direct accordion header anchors.
 - **Article & Quiz Support**: Automatically identifies and clicks "Mark as complete" for non-video lectures.
 - **SPA Navigation & React State Friendly**: Uses `MutationObserver` to ensure buttons remain available across client-side route changes and dynamic re-renders.
 - **Visual Feedback & UI Polish**: Real-time status text badge (`Sec 1/5 [3/12] Intro to LLMs...`), interactive disabled state during active loops, and an instant Stop button.
