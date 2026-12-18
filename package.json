@@ -1,6 +1,6 @@
 {
   "name": "udemy-progress-control",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "Tampermonkey userscript to automatically check or uncheck completed lessons across sections or entire Udemy courses.",
   "main": "udemy-progress-control.user.js",
   "scripts": {

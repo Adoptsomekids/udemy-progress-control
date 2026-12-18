@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      3.2.0
-// @description  Automates complete Udemy course & section progression by seeking videos, expanding all sections unconditionally, and auto-navigating.
+// @version      3.3.0
+// @description  Automates complete Udemy course progression via native player Next / Up Next buttons with sidebar link indexing and zero-fail fallbacks.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -231,6 +231,30 @@
     }
 
     /**
+     * Clicks Udemy's native player "Go to next item" navigation button.
+     */
+    function clickPlayerNextButton() {
+        const selectors = [
+            'button[data-purpose="go-to-next-item"]',
+            'button[data-purpose="next-lecture-button"]',
+            'a[data-purpose="go-to-next-item"]',
+            'button[data-purpose*="next"]',
+            'button[aria-label*="next" i]',
+            'a[aria-label*="next" i]',
+        ];
+
+        for (const sel of selectors) {
+            const btn = document.querySelector(sel);
+            if (btn && !btn.disabled) {
+                log(`Clicking player next button (${sel})...`);
+                btn.click();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Updates status badge text across all control panels.
      */
     function updateStatus(text) {
@@ -411,85 +435,101 @@
     }
 
     /**
-     * Expands all collapsed section accordions STRICTLY within the curriculum sidebar.
+     * Expands all collapsed section accordions across the sidebar / curriculum containers.
      */
     async function expandAllSections() {
         updateStatus('📂 Expanding sections...');
         ensureCourseContentTabActive();
 
-        const sidebarContainer = document.querySelector('#ct-sidebar-scroll-container, div[data-purpose="curriculum-section-container"], section[data-purpose="sidebar"]');
-        if (!sidebarContainer) return;
+        const containers = document.querySelectorAll(
+            '#ct-sidebar-scroll-container, [data-purpose*="curriculum"], [class*="curriculum"], aside, section[data-purpose="sidebar"], [class*="sidebar"]'
+        );
 
-        // In sidebarContainer, all aria-expanded="false" buttons are section accordions
-        const sectionButtons = Array.from(sidebarContainer.querySelectorAll('button[aria-expanded="false"]'));
-        log(`Expanding ${sectionButtons.length} collapsed sections...`);
+        let count = 0;
+        containers.forEach((container) => {
+            const btns = container.querySelectorAll('button[aria-expanded="false"]');
+            btns.forEach((btn) => {
+                if (!btn.getAttribute('role')?.includes('tab') && !btn.id?.includes('tab')) {
+                    btn.click();
+                    count++;
+                }
+            });
+        });
 
-        for (const btn of sectionButtons) {
-            btn.click();
-            await sleep(60);
-        }
+        log(`Expanded ${count} collapsed sections.`);
         await sleep(300);
     }
 
     /**
-     * Finds a lecture link element in the DOM, expanding sections if not currently mounted.
-     */
-    async function findLectureElement(lectureId) {
-        let linkEl = document.querySelector(`a[href*="/lecture/${lectureId}"]`);
-        if (!linkEl) {
-            await expandAllSections();
-            linkEl = document.querySelector(`a[href*="/lecture/${lectureId}"]`);
-        }
-        return linkEl;
-    }
-
-    /**
-     * Navigates to a target lecture with SPA event trigger and fallback to hard location change.
-     */
-    async function navigateToLecture(targetItem, timeoutMs = 3500) {
-        const linkEl = await findLectureElement(targetItem.id);
-        triggerLectureClick(linkEl, targetItem.href);
-
-        const start = Date.now();
-        while (Date.now() - start < timeoutMs) {
-            if (getCurrentLectureId() === targetItem.id) {
-                return true;
-            }
-            await sleep(200);
-        }
-
-        log(`SPA navigation timed out for lecture ${targetItem.id}, navigating directly...`);
-        window.location.href = targetItem.href;
-        await sleep(3000);
-        return false;
-    }
-
-    /**
-     * Extracts all lecture links STRICTLY from the curriculum sidebar.
+     * Extracts all lecture links from the page with broad selectors.
      */
     async function getAllCourseLectureLinks() {
         ensureCourseContentTabActive();
         await expandAllSections();
 
-        const sidebarContainer = document.querySelector('#ct-sidebar-scroll-container, div[data-purpose="curriculum-section-container"], section[data-purpose="sidebar"]');
-        if (!sidebarContainer) return [];
+        const candidates = Array.from(
+            document.querySelectorAll(
+                'a[href*="/lecture/"], a[href*="/learn/"], [data-purpose="item-title"] a, [data-purpose*="curriculum-item"] a, a[data-purpose*="item"]'
+            )
+        );
 
-        const links = Array.from(sidebarContainer.querySelectorAll('a[href*="/learn/lecture/"], a[href*="/lecture/"]'));
         const uniqueLinks = [];
         const seenIds = new Set();
 
-        for (const link of links) {
-            const match = link.href.match(/\/lecture\/(\d+)/);
+        for (const link of candidates) {
+            const href = link.href || link.getAttribute('href') || '';
+            const match = href.match(/\/lecture\/(\d+)/);
             if (match) {
                 const id = match[1];
                 if (!seenIds.has(id)) {
                     seenIds.add(id);
-                    uniqueLinks.push({ id, href: link.href, text: link.textContent?.trim() || `Lecture ${id}` });
+                    uniqueLinks.push({ id, href, text: link.textContent?.trim() || `Lecture ${id}`, element: link });
                 }
             }
         }
 
         return uniqueLinks;
+    }
+
+    /**
+     * Advances to the next lecture via Up Next overlay, Player Next button, or sidebar link.
+     */
+    async function advanceToNext(nextLectureItem = null) {
+        // 1. Try Up next overlay first (seamless instant transition)
+        const clickedUpNext = clickUpNextOverlayButton();
+        if (clickedUpNext) {
+            log('✓ Advanced via "Up next" overlay.');
+            await sleep(1800);
+            return true;
+        }
+
+        // 2. Try native player next button
+        const clickedPlayerNext = clickPlayerNextButton();
+        if (clickedPlayerNext) {
+            log('✓ Advanced via player Next button.');
+            await sleep(1800);
+            return true;
+        }
+
+        // 3. Try sidebar link
+        if (nextLectureItem) {
+            log(`Navigating to lecture ID: ${nextLectureItem.id}...`);
+            triggerLectureClick(nextLectureItem.element, nextLectureItem.href);
+
+            const start = Date.now();
+            while (Date.now() - start < 3000) {
+                if (getCurrentLectureId() === nextLectureItem.id) {
+                    return true;
+                }
+                await sleep(200);
+            }
+
+            window.location.href = nextLectureItem.href;
+            await sleep(3000);
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -500,58 +540,43 @@
         log('--- Course Auto-Complete Started ---');
 
         try {
-            const lectures = await getAllCourseLectureLinks();
-            log(`Found ${lectures.length} total lectures in curriculum.`);
+            let step = 1;
+            const maxSteps = 500;
+            const initialId = getCurrentLectureId();
 
-            if (lectures.length === 0) {
-                setRunningState(false, '⚠️ No lectures found in sidebar');
-                return;
-            }
+            while (isAutoRunning && step <= maxSteps) {
+                const currentId = getCurrentLectureId() || `Step ${step}`;
+                log(`\n[Lecture Step ${step}] (ID: ${currentId})`);
+                setRunningState(true, `[Lecture ${step}] Processing...`);
 
-            const currentId = getCurrentLectureId();
-            let index = currentId ? lectures.findIndex((l) => l.id === currentId) : 0;
-            if (index === -1) index = 0;
-
-            log(`Starting from lecture index ${index + 1}/${lectures.length}`);
-
-            while (isAutoRunning && index < lectures.length) {
-                const item = lectures[index];
-                log(`[${index + 1}/${lectures.length}] ${item.text} (ID: ${item.id})`);
-                setRunningState(true, `[${index + 1}/${lectures.length}] ${item.text.substring(0, 20)}...`);
-
-                // 1. Ensure we are on this lecture
-                if (getCurrentLectureId() !== item.id) {
-                    log(`Switching lecture to ID ${item.id}...`);
-                    await navigateToLecture(item);
-                    await sleep(1200);
-                }
-
-                if (!isAutoRunning) break;
-
-                // 2. Complete current lecture video / item
+                // 1. Complete current video / item
                 await completeCurrentLecture();
                 await sleep(400);
                 dismissModalsAndBanners();
 
-                // 3. Advance to the next item
-                const nextItem = index + 1 < lectures.length ? lectures[index + 1] : null;
-                if (nextItem && isAutoRunning) {
-                    log(`Advancing to [${index + 2}/${lectures.length}]...`);
+                if (!isAutoRunning) break;
 
-                    const clickedUpNext = clickUpNextOverlayButton();
-                    if (clickedUpNext) {
-                        log('Clicked "Up next" autoplay overlay.');
-                        await sleep(1800);
-                    } else {
-                        log(`Navigating to lecture ${nextItem.id}...`);
-                        await navigateToLecture(nextItem);
-                        await sleep(1200);
+                // 2. Advance to next lecture using native player controls
+                log(`[Lecture Step ${step}] Advancing to next...`);
+                const allLinks = await getAllCourseLectureLinks();
+                let nextItem = null;
+                if (allLinks.length > 0 && currentId) {
+                    const curIdx = allLinks.findIndex((l) => l.id === currentId);
+                    if (curIdx !== -1 && curIdx + 1 < allLinks.length) {
+                        nextItem = allLinks[curIdx + 1];
                     }
-                    index++;
-                } else {
-                    log('🎉 All lectures in course completed!');
+                }
+
+                const advanced = await advanceToNext(nextItem);
+                if (!advanced) {
+                    log('🎉 Reached end of course (no further next button found).');
                     break;
                 }
+
+                step++;
+                // Wait for next video to mount
+                await waitForMediaReady(6000);
+                await sleep(600);
             }
         } catch (err) {
             log(`Error during course auto-complete: ${err.message}`);
@@ -587,14 +612,23 @@
                 const match = link.href.match(/\/lecture\/(\d+)/);
                 if (match && !seenIds.has(match[1])) {
                     seenIds.add(match[1]);
-                    uniqueSectionLectures.push({ id: match[1], href: link.href, text: link.textContent?.trim() || `Lecture ${match[1]}` });
+                    uniqueSectionLectures.push({ id: match[1], href: link.href, text: link.textContent?.trim() || `Lecture ${match[1]}`, element: link });
                 }
             }
 
             log(`Section ${sectionIndex} has ${uniqueSectionLectures.length} lectures.`);
 
             if (uniqueSectionLectures.length === 0) {
-                setRunningState(false, '⚠️ No lectures found in section');
+                // If section links are not in this panel, fall back to native player auto-advance for 10 steps
+                log('No links in panel, using native player auto-advance for section...');
+                for (let k = 0; k < 15; k++) {
+                    if (!isAutoRunning) break;
+                    await completeCurrentLecture();
+                    await sleep(400);
+                    const adv = await advanceToNext();
+                    if (!adv) break;
+                    await waitForMediaReady(6000);
+                }
                 return;
             }
 
@@ -606,8 +640,8 @@
                 setRunningState(true, `Sec ${sectionIndex} [${i + 1}/${uniqueSectionLectures.length}] ${item.text.substring(0, 18)}...`);
 
                 if (getCurrentLectureId() !== item.id) {
-                    await navigateToLecture(item);
-                    await sleep(1200);
+                    triggerLectureClick(item.element, item.href);
+                    await sleep(1500);
                 }
 
                 if (!isAutoRunning) break;
@@ -618,13 +652,8 @@
 
                 const nextItem = i + 1 < uniqueSectionLectures.length ? uniqueSectionLectures[i + 1] : null;
                 if (nextItem && isAutoRunning) {
-                    const clickedUpNext = clickUpNextOverlayButton();
-                    if (clickedUpNext) {
-                        await sleep(1800);
-                    } else {
-                        await navigateToLecture(nextItem);
-                        await sleep(1200);
-                    }
+                    await advanceToNext(nextItem);
+                    await sleep(1200);
                 }
             }
         } catch (err) {
@@ -640,7 +669,7 @@
      * Mounts custom action buttons strictly inside the curriculum sidebar.
      */
     function attachControls() {
-        const sidebar = document.querySelector('section[data-purpose="sidebar"], div[data-purpose="curriculum-section-container"]');
+        const sidebar = document.querySelector('section[data-purpose="sidebar"], div[data-purpose="curriculum-section-container"], aside');
         if (!sidebar) return;
 
         // 1. Course-level buttons & HUD Console
@@ -719,7 +748,7 @@
     }
 
     /**
-     * Initializes the script with zero CPU thrashing.
+     * Initializes the script.
      */
     function init() {
         injectStyles();
@@ -737,7 +766,7 @@
             subtree: true,
         });
 
-        log('v3.2.0 Engine ready.');
+        log('v3.3.0 Engine ready.');
     }
 
     if (document.readyState === 'loading') {
