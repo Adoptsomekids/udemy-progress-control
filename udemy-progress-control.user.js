@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      2.4.0
-// @description  Automates complete Udemy course & section progression by seeking videos, with resilient SPA/hard navigation and sessionStorage auto-resume.
+// @version      2.5.0
+// @description  Automates complete Udemy course & section progression by seeking videos, auto-clicking the "Up next" overlay, and auto-dismissing modals.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -17,9 +17,9 @@
     'use strict';
 
     const CONFIG = {
-        videoSeekMarginSec: 1.2,   // Seek to (duration - 1.2s) to trigger completion
+        videoSeekMarginSec: 1.0,   // Seek to (duration - 1.0s) to trigger completion
         videoPlaybackSpeed: 2.0,   // Play at 2x for the final moment
-        waitAfterSeekMs: 1800,     // Wait for video playback to finish and telemetry to sync
+        waitAfterSeekMs: 1500,     // Wait for video playback to reach end & trigger "Up next"
         pageLoadTimeoutMs: 8000,   // Max time to wait for a lecture video to load
         pollIntervalMs: 200,
         btnClassPrefix: 'upc-btn',
@@ -148,7 +148,7 @@
     }
 
     /**
-     * Ensures the sidebar is switched to the "Course content" tab if other tabs (Notes/Transcript) were opened.
+     * Ensures the sidebar is switched to the "Course content" tab if other tabs were opened.
      */
     function ensureCourseContentTabActive() {
         const courseContentTab = document.querySelector(
@@ -158,6 +158,35 @@
             console.log('[Udemy Progress Control] Switching back to Course content tab...');
             courseContentTab.click();
         }
+    }
+
+    /**
+     * Clicks the "Up next" autoplay overlay button if it is displayed on screen.
+     */
+    function clickUpNextOverlayButton() {
+        // Look for buttons inside Up Next overlay
+        const upNextContainer = document.querySelector(
+            'div[class*="up-next"], div[data-purpose*="up-next"], [class*="up-next--container"], div[class*="end-screen"]'
+        );
+
+        if (upNextContainer) {
+            const playBtn = upNextContainer.querySelector('button:not([class*="cancel"]), button[data-purpose*="play"], button[aria-label*="next" i]') || upNextContainer.querySelector('button');
+            if (playBtn) {
+                console.log('[Udemy Progress Control] Clicking "Up next" autoplay button...');
+                playBtn.click();
+                return true;
+            }
+        }
+
+        // Alternative explicit selector for play next button
+        const explicitNextBtn = document.querySelector('button[data-purpose="play-next-button"], button[data-purpose="next-lecture-button"]');
+        if (explicitNextBtn) {
+            console.log('[Udemy Progress Control] Clicking explicit next lecture button...');
+            explicitNextBtn.click();
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -246,7 +275,7 @@
     }
 
     /**
-     * Fast-forwards the current lecture video to the end to trigger native completion.
+     * Fast-forwards the current lecture video to the end to trigger native completion and Up Next overlay.
      */
     async function completeCurrentLecture() {
         dismissModalsAndBanners();
@@ -272,7 +301,17 @@
                 }
             }
 
-            await sleep(CONFIG.waitAfterSeekMs);
+            // Wait for video to finish and "Up next" overlay to appear
+            let waited = 0;
+            while (waited < CONFIG.waitAfterSeekMs) {
+                if (video.ended || document.querySelector('[class*="up-next"], [data-purpose*="up-next"]')) {
+                    break;
+                }
+                await sleep(150);
+                waited += 150;
+            }
+
+            await sleep(400);
             dismissModalsAndBanners();
             updateStatus('✓ Video completed!');
             return true;
@@ -325,24 +364,44 @@
     }
 
     /**
-     * Waits for SPA route change or falls back to direct URL navigation.
+     * Advances to the next lecture using Up Next overlay, player buttons, or direct link.
      */
-    async function navigateToLecture(targetItem, timeoutMs = 4000) {
-        const linkEl = document.querySelector(`a[href*="/lecture/${targetItem.id}"]`);
-        triggerLectureNavigation(linkEl, targetItem.href);
-
-        const start = Date.now();
-        while (Date.now() - start < timeoutMs) {
-            if (window.location.pathname.includes(`/lecture/${targetItem.id}`)) {
-                return true;
-            }
-            await sleep(200);
+    async function advanceToNextLecture(nextItem) {
+        // 1. Try clicking "Up next" overlay button first (seamless instant transition)
+        const clickedUpNext = clickUpNextOverlayButton();
+        if (clickedUpNext) {
+            await sleep(1800);
+            return true;
         }
 
-        // SPA click did not navigate: perform direct navigation
-        console.warn(`[Udemy Progress Control] SPA click timed out for lecture ${targetItem.id}, navigating via URL...`);
-        window.location.href = targetItem.href;
-        await sleep(3000);
+        // 2. Try clicking bottom player "Go to next item" button
+        const playerNextBtn = document.querySelector('button[data-purpose="go-to-next-item"], a[data-purpose="go-to-next-item"]');
+        if (playerNextBtn && !playerNextBtn.disabled) {
+            console.log('[Udemy Progress Control] Clicking player bottom next button...');
+            playerNextBtn.click();
+            await sleep(1800);
+            return true;
+        }
+
+        // 3. Fallback: navigate using sidebar link or URL
+        if (nextItem) {
+            const linkEl = document.querySelector(`a[href*="/lecture/${nextItem.id}"]`);
+            triggerLectureNavigation(linkEl, nextItem.href);
+
+            const start = Date.now();
+            while (Date.now() - start < 3500) {
+                if (window.location.pathname.includes(`/lecture/${nextItem.id}`)) {
+                    return true;
+                }
+                await sleep(200);
+            }
+
+            console.warn(`[Udemy Progress Control] Forcing direct URL navigation for lecture ${nextItem.id}...`);
+            window.location.href = nextItem.href;
+            await sleep(3000);
+            return false;
+        }
+
         return false;
     }
 
@@ -433,17 +492,27 @@
                 const item = lectures[i];
                 setRunningState(true, `[${i + 1}/${lectures.length}] ${item.text.substring(0, 22)}...`);
 
+                // Ensure we are on this lecture
                 const onCurrentPage = window.location.pathname.includes(`/lecture/${item.id}`);
                 if (!onCurrentPage) {
-                    await navigateToLecture(item);
-                    await sleep(1800);
+                    await advanceToNextLecture(item);
+                    await sleep(1500);
                 }
 
                 if (!isAutoRunning && sessionStorage.getItem('upc_auto_running') !== 'course') break;
 
+                // 1. Complete current video / item (triggers Up Next overlay)
                 await completeCurrentLecture();
-                await sleep(800);
+                await sleep(500);
                 dismissModalsAndBanners();
+
+                // 2. Advance to the next item
+                const nextItem = i + 1 < lectures.length ? lectures[i + 1] : null;
+                if (nextItem && isAutoRunning) {
+                    setRunningState(true, `Advancing to [${i + 2}/${lectures.length}]...`);
+                    await advanceToNextLecture(nextItem);
+                    await sleep(1500);
+                }
             }
         } catch (err) {
             console.error('[Udemy Progress Control] Error during course auto-complete:', err);
@@ -499,15 +568,21 @@
 
                 const onCurrentPage = window.location.pathname.includes(`/lecture/${item.id}`);
                 if (!onCurrentPage) {
-                    await navigateToLecture(item);
-                    await sleep(1800);
+                    await advanceToNextLecture(item);
+                    await sleep(1500);
                 }
 
                 if (!isAutoRunning && !sessionStorage.getItem('upc_auto_running')?.startsWith('section_')) break;
 
                 await completeCurrentLecture();
-                await sleep(800);
+                await sleep(500);
                 dismissModalsAndBanners();
+
+                const nextItem = i + 1 < uniqueSectionLectures.length ? uniqueSectionLectures[i + 1] : null;
+                if (nextItem && isAutoRunning) {
+                    await advanceToNextLecture(nextItem);
+                    await sleep(1500);
+                }
             }
         } catch (err) {
             console.error('[Udemy Progress Control] Error during section auto-play:', err);
@@ -617,7 +692,7 @@
             setTimeout(autoCompleteEntireCourse, 2000);
         }
 
-        console.log('[Udemy Progress Control] v2.4.0 Engine initialized.');
+        console.log('[Udemy Progress Control] v2.5.0 Engine initialized.');
     }
 
     if (document.readyState === 'loading') {

@@ -29,12 +29,13 @@
    - Section containers: `div[data-purpose^="section-panel-"]`, `div[data-purpose="section-panel"]`, `div[class*="section--section-panel"]`
    - Section accordion toggle buttons: `button[aria-expanded]`, `button[data-purpose*="section-title"]`
    - Lesson checkboxes: `input[type="checkbox"]` inside section elements
-3. **Video Fast-Forward & Completion Engine (v2.4.0)**:
-   - Multi-phase lecture navigation: dispatches `pointerdown` $\rightarrow$ `mousedown` $\rightarrow$ `pointerup` $\rightarrow$ `mouseup` $\rightarrow$ `click` on inner text nodes, with fallback to hard `window.location.href` navigation if React Router doesn't respond.
+3. **Video Fast-Forward & Completion Engine (v2.5.0)**:
+   - Seamless "Up next" Autoplay Button Clicker (`clickUpNextOverlayButton`): intercepts the circular countdown play overlay at the end of every video and clicks it instantly to transition immediately to the next video without waiting.
+   - Multi-phase lecture navigation fallback (`advanceToNextLecture`): checks Up Next overlay $\rightarrow$ player bottom bar $\rightarrow$ sidebar link/URL redirection.
    - Auto-resume via `sessionStorage` (`upc_auto_running`) to survive and continue across any page navigations or refreshes.
-   - Scopes section expansion strictly within `#ct-sidebar-scroll-container` / curriculum container, preventing accidental clicks on bottom tabs (Notes, Transcript, Q&A) or player menus.
+   - Scopes section expansion strictly within `#ct-sidebar-scroll-container` / curriculum container.
    - Automatically re-activates "Course content" tab if active tab drifts.
-   - Targets HTML5 `<video>` element on the page, jumps `video.currentTime` to `(video.duration - 1.2s)`, and plays at 2x speed for the final second.
+   - Targets HTML5 `<video>` element on the page, jumps `video.currentTime` to `(video.duration - 1.0s)`, and plays at 2x speed for the final second.
    - Triggers Udemy's native completion event and backend analytics beacon naturally, bypassing checkbox restrictions.
    - Auto-dismisses course review/rating popups AND "Check your skills" assessment banners (`dismissModalsAndBanners`).
    - Advances sequentially across the course from current lecture to the end using URL ID indexing and direct SPA navigation.
@@ -57,5 +58,5 @@
 ## Current Status
 - Project scaffolded at `/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control`.
 - Added wildcard `@match` support for Udemy Business / organization subdomains (`ibm-learning.udemy.com`).
-- Version 2.4.0: Fixed React Router click navigation with full pointer event dispatch, fallback URL redirection, and sessionStorage auto-resume.
-- Pushed to GitHub remote repository (`v2.4.0`).
+- Version 2.5.0: Integrated automatic "Up next" circular overlay detection and click handler for instant video transitions.
+- Pushed to GitHub remote repository (`v2.5.0`).
