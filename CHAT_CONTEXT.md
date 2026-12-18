@@ -2,61 +2,93 @@
 
 ## Goal & Overview
 - **Project Name**: `udemy-progress-control`
-- **Owner**: `Adoptsomekids`
-- **Purpose**: A secure, standalone Tampermonkey userscript for Google Chrome (and other browsers) that allows users to batch check/uncheck Udemy lectures at the section level or course level.
-- **Problem Solved**: Addresses a recurring Udemy bug where course progress fails to mark lectures completed, and eliminates the manual effort of expanding and checking dozens of lessons one by one.
-- **Design Philosophy**: Replace legacy, brittle third-party scripts (which used risky hardcoded DOM indexes like `childNodes[2].childNodes[0]...`) with clean, secure, throttled, mutation-observer backed vanilla JavaScript.
-
-## Architecture & File Structure
-```
-/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control/
-├── .gitignore
-├── package.json
-├── README.md
-├── CHAT_CONTEXT.md
-└── udemy-progress-control.user.js
-```
-
-## Key Technical Details
-1. **Tampermonkey Metadata**:
-   - `@match https://www.udemy.com/course/*`
-   - `@match https://*.udemy.com/course/*` (Supports Udemy Business, e.g. `ibm-learning.udemy.com`)
-   - `@match https://udemy.com/course/*`
-   - `@grant none` (no elevated privileges needed, strictly sandboxed in page context)
-   - `@run-at document-idle`
-2. **DOM Selectors & Fallbacks**:
-   - Course sidebar container: `section[data-purpose="sidebar"]`, `#ct-sidebar-scroll-container`, `div[data-purpose="curriculum-section-container"]`
-   - Section containers: `div[data-purpose^="section-panel-"]`, `div[data-purpose="section-panel"]`, `div[class*="section--section-panel"]`
-   - Section accordion toggle buttons: `button[aria-expanded]`, `button[data-purpose*="section-title"]`
-   - Lesson checkboxes: `input[type="checkbox"]` inside section elements
-3. **Video Fast-Forward & Completion Engine (v4.0.0)**:
-   - Deep Up Next Circular Overlay Clicker (`clickUpNextOverlayButton`): inspects video player overlays and header text matches to always find and click the circular play button.
-   - Multi-Layer React Synthetic Event Dispatch (`triggerSidebarLectureClick`): dispatches `mouseover` $\rightarrow$ `mousedown` $\rightarrow$ `click` $\rightarrow$ `mouseup` across the link, its title element, and container to trigger React Router navigation without full page reloads.
-   - SessionStorage State Recovery: saves `upc_auto_running` state across page transitions and hard redirects so the script never dies when navigating between lectures.
-   - Strict Exact Button Selectors: guarantees no accidental clicks on menus or theater mode.
-   - Fast-path for already completed videos (`completeCurrentLecture`): skips redundant seek delays if the video is already at the end and immediately advances to the next lecture.
-   - Zero-lag Performance Optimization: debounced MutationObserver (`scheduleAttachControls`, 300ms) with targeted sidebar root scoping.
-   - State-Machine Progression Loop: explicit verification of current lecture ID, media readiness (`waitForMediaReady`), video seeking, "Up next" overlay click, and next lecture navigation.
-   - Real-Time Sniffer HUD (`#upc-hud-logs`): in-page terminal box showing live event logs, lecture IDs, durations, seek operations, and navigation events in real time.
-   - Auto-dismisses course review/rating popups AND "Check your skills" assessment banners (`dismissModalsAndBanners`).
-   - Strict single-mount enforcement eliminates duplicate buttons.
-   - Includes real-time status feedback (`[Lecture 1] Processing...`) and an instant red `⏹ Stop` cancel button.
-4. **SPA & React Re-render Handling**:
-   - `MutationObserver` watches DOM changes to dynamically inject control buttons when the sidebar loads or updates during route changes.
-5. **UI & UX**:
-   - Injected buttons styled with Udemy brand colors (`#a435f0` primary, subtle border secondary).
-   - Real-time status text badge (`Completing section 1/12...`, `Done!`).
-   - Button disabling while operations are running to prevent race conditions.
-
-## Git & Repository Settings
-- **Local Git Identity**:
+- **Owner / Author**: `Adoptsomekids` (Personal GitHub account)
+- **Local Path**: `/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control/`
+- **Remote Repository**: `https://github.com/Adoptsomekids/udemy-progress-control.git`
+- **Default Branch**: `main`
+- **Personal Git Identity**:
   - `user.name`: `Adoptsomekids`
   - `user.email`: `emiliogiacomog@gmail.com`
-- **Remote**: `https://github.com/Adoptsomekids/udemy-progress-control.git`
-- **Default Branch**: `main`
+- **Token Location**: `PERSONALGHTOKEN` in `/Users/emilio-ibm/Documents/logs copy.txt`
 
-## Current Status
-- Project scaffolded at `/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control`.
-- Added wildcard `@match` support for Udemy Business / organization subdomains (`ibm-learning.udemy.com`).
-- Version 4.0.0: Deep Up Next button detection, multi-layer React synthetic event dispatch, and sessionStorage auto-resume across navigation.
-- Pushed to GitHub remote repository (`v4.0.0`).
+## Purpose & Problem Statement
+- **Core Purpose**: A high-performance, standalone Tampermonkey / Greasemonkey userscript that automatically marks Udemy lectures as completed and provides automated section and course playback progression.
+- **Problem Solved**:
+  - Udemy courses (especially enterprise portals like **IBM Learning** / `ibm-learning.udemy.com`) require videos to be watched past ~90% before marking them completed; checking checkboxes manually is often ignored by the backend or restricted.
+  - Eliminates the manual effort of manually fast-forwarding, opening hundreds of collapsible sections, and clicking "Up next" across large courses.
+- **Design Philosophy**: Replace fragile third-party scripts (which used brittle DOM indexes like `childNodes[2].childNodes[0]...` and caused tab/menu pollution) with a clean, state-machine driven, throttled, mutation-observer backed vanilla JavaScript engine with live diagnostic HUD.
+
+## Architecture & Project Structure
+```
+/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control/
+├── .gitignore                      # Git ignore file (.DS_Store, node_modules, logs)
+├── package.json                    # Minimal package metadata & test scripts
+├── README.md                       # Comprehensive user guide & installation instructions
+├── CHAT_CONTEXT.md                 # Complete project context, architecture, and bugfix history
+└── udemy-progress-control.user.js   # Production Tampermonkey userscript (v4.0.0)
+```
+
+## Key Technical Specifications & Metadata
+1. **Tampermonkey Header**:
+   - `@name Udemy Progress Control`
+   - `@namespace https://github.com/Adoptsomekids/udemy-progress-control`
+   - `@version 4.0.0`
+   - `@match https://www.udemy.com/course/*`
+   - `@match https://*.udemy.com/course/*` (Supports all enterprise subdomains e.g. `ibm-learning.udemy.com`)
+   - `@match https://udemy.com/course/*`
+   - `@grant none` (strictly sandboxed in page context without elevated privilege requirements)
+   - `@run-at document-idle`
+
+2. **DOM Selectors & DOM Anatomy**:
+   - **Video Player**: `video`, `.vjs-tech`, `div[data-purpose="video-player"] video`
+   - **Up Next Autoplay Overlay**: `div[data-purpose="up-next"] button`, `div[class*="up-next"] button`, circular play icon inside end-screen overlays.
+   - **Player Bottom Bar Next Item**:
+     - `button[data-purpose="go-to-next-item"]`
+     - `button[data-purpose="next-lecture-button"]`
+     - `a[data-purpose="go-to-next-item"]`
+     - `button[data-purpose="next-item"]`
+   - **Curriculum Sidebar Container**:
+     - `#ct-sidebar-scroll-container`
+     - `div[data-purpose="curriculum-section-container"]`
+     - `section[data-purpose="sidebar"]`
+   - **Section Accordion Toggle Headers**:
+     - `button[aria-expanded][id^="accordion-panel-title-"]`
+     - `button[data-purpose*="section-title"]`
+   - **Lecture Links in Sidebar**:
+     - `a[href*="/lecture/"]`
+     - `a[data-purpose="item-title"]`
+     - `div[data-purpose*="curriculum-item"]`
+
+## Comprehensive Bug Resolution History
+
+### v1.0.0 $\rightarrow$ v1.1.0: Enterprise Domain Support
+- Added `@match https://*.udemy.com/course/*` to support organization/enterprise portals like `ibm-learning.udemy.com`.
+
+### v1.2.0 $\rightarrow$ v1.3.0: React Event Delegation & Pacing
+- Fixed section expansion check by explicitly evaluating `aria-expanded="true"`.
+- Resolved double-click cancellation when targeting `<label>` elements; switched to direct `<input>` targeting and React prototype value setters.
+
+### v2.0.0 $\rightarrow$ v2.1.0: Video Fast-Forward Engine & Modal Disarmer
+- Re-architected engine around HTML5 `<video>` fast-forwarding (`video.currentTime = duration - 1.0s`, `playbackRate = 2.0`, `muted = true`).
+- Implemented `dismissModalsAndBanners()` to automatically close rating popups ("How would you rate your experience?").
+- Fixed duplicate button mounting using strict container IDs (`#upc-course-controls-bar`).
+
+### v2.2.0 $\rightarrow$ v2.5.0: Up Next Overlay & Live DOM Indexing
+- Intercepted the circular countdown "Up next" autoplay overlay screen (`clickUpNextOverlayButton()`) to bypass the 10-second wait between videos.
+- Eliminated global selector click pollution by scoping accordion expansion strictly inside `#ct-sidebar-scroll-container`.
+
+### v3.0.0 $\rightarrow$ v3.4.0: State Machine, Sniffer HUD & CPU Optimization
+- Added real-time in-page diagnostic terminal (`#upc-hud-logs`) to monitor events live.
+- Fixed 100% CPU thrashing by introducing debounced mutation observation (`scheduleAttachControls`, 300ms) and fast-exit modal checks.
+- Eliminated accidental clicks on the 3-dots course menu and theater/expanded view by replacing wildcard selectors with strict exact attribute matches.
+
+### v4.0.0: Deep Up Next Detection & SessionStorage Navigation Persistence
+- **State Recovery**: Saves `upc_auto_running` state to `sessionStorage` so that when route transitions or page reloads occur, the script automatically resumes execution after 1.8 seconds.
+- **Multi-Layer React Event Bubbling**: Dispatches `mouseover` $\rightarrow$ `mousedown` $\rightarrow$ `click` $\rightarrow$ `mouseup` across the link, its title element, and container to trigger React Router navigation smoothly.
+
+## Controls & Usage in Browser
+1. **`⚡ Complete Video`**: Seeks the currently active video to the final second and triggers completion.
+2. **`▶ Auto-Play Section`**: Iterates through all lectures of that specific section.
+3. **`🚀 Auto-Complete Course`**: Walks through all sections and lectures across the entire course automatically.
+4. **`⏹ Stop`**: Immediately pauses automation, clears `sessionStorage`, and resets UI state.
+5. **HUD Console**: Expandable green terminal log right below controls showing exact real-time operations.
