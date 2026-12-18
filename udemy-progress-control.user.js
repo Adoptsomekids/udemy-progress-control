@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      1.2.0
-// @description  Automatically check or uncheck completed lessons across sections or entire Udemy courses with robust React event dispatch and API pacing.
+// @version      2.0.0
+// @description  Automatically completes Udemy lectures by fast-forwarding HTML5 videos to trigger native completion, with section & course batch automation.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -17,12 +17,15 @@
     'use strict';
 
     const CONFIG = {
-        actionDelayMs: 220,      // Stagger delay between checkbox clicks for Udemy backend API sync
-        expandWaitMs: 300,       // Delay after expanding section for accordion animations & React render
-        pollIntervalMs: 250,     // Polling interval when waiting for DOM elements
-        maxWaitTimeoutMs: 10000, // Max wait time for element availability
+        videoSeekMarginSec: 1.5,   // Seek to (duration - 1.5s) to trigger completion naturally
+        videoPlaybackSpeed: 2.0,   // Play at 2x for the final second
+        waitAfterSeekMs: 1800,     // Wait for video playback to finish and Udemy analytics to register
+        pageLoadTimeoutMs: 8000,   // Max time to wait for a lecture video to load
+        pollIntervalMs: 250,
         btnClassPrefix: 'upc-btn',
     };
+
+    let isAutoRunning = false;
 
     /**
      * Injects base styles for control buttons.
@@ -73,6 +76,14 @@
             .upc-btn-secondary:hover {
                 background-color: rgba(0, 0, 0, 0.05);
             }
+            .upc-btn-stop {
+                background-color: #dc2626;
+                color: #ffffff;
+                border-color: #dc2626;
+            }
+            .upc-btn-stop:hover {
+                background-color: #b91c1c;
+            }
             .upc-btn-disabled {
                 opacity: 0.55;
                 pointer-events: none;
@@ -80,7 +91,8 @@
             }
             .upc-status-badge {
                 font-size: 11px;
-                color: #6a6f73;
+                font-weight: 600;
+                color: #2d2f31;
                 margin-left: 4px;
             }
         `;
@@ -93,33 +105,43 @@
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
     /**
-     * Waits for an element matching selector inside a root container.
+     * Updates status badge text across all control panels.
      */
-    function waitForElement(selector, root = document, timeoutMs = CONFIG.maxWaitTimeoutMs) {
-        return new Promise((resolve) => {
-            const start = Date.now();
-            const interval = setInterval(() => {
-                const el = root.querySelector(selector);
-                if (el) {
-                    clearInterval(interval);
-                    resolve(el);
-                    return;
-                }
-                if (Date.now() - start > timeoutMs) {
-                    clearInterval(interval);
-                    resolve(null);
-                }
-            }, CONFIG.pollIntervalMs);
+    function updateStatus(text) {
+        document.querySelectorAll('.upc-status-badge').forEach((badge) => {
+            badge.textContent = text;
         });
     }
 
     /**
-     * Creates a reusable action button element.
+     * Toggles UI state between busy (running) and idle.
      */
-    function createButton(text, isPrimary, onClick) {
+    function setRunningState(running, statusText = '') {
+        isAutoRunning = running;
+        updateStatus(statusText);
+
+        const stopBtns = document.querySelectorAll('.upc-btn-stop');
+        stopBtns.forEach((btn) => {
+            btn.style.display = running ? 'inline-flex' : 'none';
+        });
+
+        const actionBtns = document.querySelectorAll(`.${CONFIG.btnClassPrefix}:not(.upc-btn-stop)`);
+        actionBtns.forEach((btn) => {
+            if (running) {
+                btn.classList.add('upc-btn-disabled');
+            } else {
+                btn.classList.remove('upc-btn-disabled');
+            }
+        });
+    }
+
+    /**
+     * Creates a reusable button element.
+     */
+    function createButton(text, btnClass, onClick) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `${CONFIG.btnClassPrefix} ${isPrimary ? 'upc-btn-primary' : 'upc-btn-secondary'}`;
+        btn.className = `${CONFIG.btnClassPrefix} ${btnClass}`;
         btn.textContent = text;
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -129,22 +151,93 @@
     }
 
     /**
-     * Sets disabled state for all UPC buttons during active processing.
+     * Finds the HTML5 video element on the current lecture page.
      */
-    function setAllButtonsBusy(isBusy, statusText = '') {
-        const buttons = document.querySelectorAll(`.${CONFIG.btnClassPrefix}`);
-        buttons.forEach((btn) => {
-            if (isBusy) {
-                btn.classList.add('upc-btn-disabled');
-            } else {
-                btn.classList.remove('upc-btn-disabled');
-            }
-        });
+    function getVideoElement() {
+        return document.querySelector('video') || document.querySelector('.vjs-tech');
+    }
 
-        const statusBadges = document.querySelectorAll('.upc-status-badge');
-        statusBadges.forEach((badge) => {
-            badge.textContent = statusText;
+    /**
+     * Waits for the video element or content container to be ready.
+     */
+    function waitForVideoReady(timeoutMs = CONFIG.pageLoadTimeoutMs) {
+        return new Promise((resolve) => {
+            const start = Date.now();
+            const interval = setInterval(() => {
+                const video = getVideoElement();
+                if (video && video.duration && !isNaN(video.duration) && video.duration > 0) {
+                    clearInterval(interval);
+                    resolve(video);
+                    return;
+                }
+
+                // If non-video item (quiz / article), check for content
+                const nonVideoContent = document.querySelector('div[data-purpose="article-viewer"], button[data-purpose*="complete"]');
+                if (nonVideoContent) {
+                    clearInterval(interval);
+                    resolve(null);
+                    return;
+                }
+
+                if (Date.now() - start > timeoutMs) {
+                    clearInterval(interval);
+                    resolve(getVideoElement());
+                }
+            }, CONFIG.pollIntervalMs);
         });
+    }
+
+    /**
+     * Fast-forwards the current lecture video to the end to trigger native completion.
+     */
+    async function completeCurrentLecture() {
+        updateStatus('⚡ Seeking video...');
+        const video = await waitForVideoReady(4000);
+
+        if (video && video.duration && !isNaN(video.duration)) {
+            const targetTime = Math.max(0, video.duration - CONFIG.videoSeekMarginSec);
+            console.log(`[Udemy Progress Control] Fast-forwarding video to ${targetTime.toFixed(1)}s / ${video.duration.toFixed(1)}s`);
+
+            video.currentTime = targetTime;
+            video.playbackRate = CONFIG.videoPlaybackSpeed;
+
+            try {
+                await video.play();
+            } catch {
+                video.muted = true;
+                try {
+                    await video.play();
+                } catch (err) {
+                    console.warn('[Udemy Progress Control] Playback trigger warning:', err);
+                }
+            }
+
+            await sleep(CONFIG.waitAfterSeekMs);
+            updateStatus('✓ Video completed!');
+            return true;
+        }
+
+        // Non-video lecture: try clicking "Mark as Complete" button
+        const markCompleteBtn = document.querySelector('button[data-purpose="mark-as-complete"], button[data-purpose*="complete"]');
+        if (markCompleteBtn) {
+            console.log('[Udemy Progress Control] Clicking mark-as-complete button for article/quiz');
+            markCompleteBtn.click();
+            await sleep(800);
+            updateStatus('✓ Item completed!');
+            return true;
+        }
+
+        // Fallback: check sidebar checkbox for current lecture
+        const currentItem = document.querySelector('[class*="item--current"], [aria-current="true"]');
+        if (currentItem) {
+            const checkbox = currentItem.querySelector('input[type="checkbox"]');
+            if (checkbox && !checkbox.checked) {
+                checkbox.click();
+                await sleep(500);
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -160,121 +253,121 @@
     }
 
     /**
-     * Expands or collapses a course section accordion with wait for transition.
+     * Expands a course section accordion.
      */
-    async function toggleSectionCollapse(sectionEl, targetExpanded) {
+    async function ensureSectionExpanded(sectionEl) {
         const toggleBtn = sectionEl.querySelector('button[aria-expanded], button[data-purpose*="section-title"], button[type="button"]');
         if (!toggleBtn) return;
 
-        const currentlyExpanded = isSectionExpanded(sectionEl);
-        if (currentlyExpanded !== targetExpanded) {
+        if (!isSectionExpanded(sectionEl)) {
             toggleBtn.click();
-            await sleep(CONFIG.expandWaitMs);
-            if (targetExpanded) {
-                await waitForElement('input[type="checkbox"], label[data-purpose*="checkbox"], div[data-purpose*="item"]', sectionEl, 2000);
+            await sleep(350);
+        }
+    }
+
+    /**
+     * Collects all lecture item links inside a section.
+     */
+    function getSectionLectureLinks(sectionEl) {
+        const links = Array.from(sectionEl.querySelectorAll('a[href*="/learn/lecture/"], a[data-purpose="item-title"], div[data-purpose*="item-container"] a'));
+        return links.filter((link) => link.href && link.href.includes('/learn/lecture/'));
+    }
+
+    /**
+     * Iterates through a list of lecture links and fast-forwards each video.
+     */
+    async function processLectureList(links, sectionLabel = '') {
+        for (let i = 0; i < links.length; i++) {
+            if (!isAutoRunning) {
+                console.log('[Udemy Progress Control] Automation stopped by user.');
+                break;
             }
+
+            const link = links[i];
+            const title = link.textContent?.trim() || `Lecture ${i + 1}`;
+            setRunningState(true, `${sectionLabel} [${i + 1}/${links.length}] ${title.substring(0, 20)}...`);
+
+            // Scroll into view & click lecture link
+            link.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            link.click();
+
+            // Wait for video player or content to load
+            await sleep(1200);
+
+            if (!isAutoRunning) break;
+
+            // Fast-forward video to finish
+            await completeCurrentLecture();
+            await sleep(600);
         }
     }
 
     /**
-     * Checks if a checkbox/label element is considered checked in Udemy's DOM.
+     * Automatically completes all lectures inside a single section.
      */
-    function isItemChecked(el) {
-        if (el.tagName.toLowerCase() === 'input') {
-            if (el.checked) return true;
-            if (el.getAttribute('aria-checked') === 'true') return true;
-            if (el.getAttribute('data-checked') === 'checked') return true;
-        }
+    async function processSection(sectionEl, sectionIndex = 1, totalSections = 1) {
+        await ensureSectionExpanded(sectionEl);
+        await sleep(200);
 
-        const parent = el.closest('[data-checked], [aria-checked], [class*="checked"], label');
-        if (parent) {
-            if (parent.getAttribute('data-checked') === 'checked' || parent.getAttribute('data-checked') === 'true') return true;
-            if (parent.getAttribute('aria-checked') === 'true') return true;
-            if (parent.classList.contains('checked') || parent.classList.contains('ud-custom-checkbox-checked')) return true;
-        }
+        const links = getSectionLectureLinks(sectionEl);
+        console.log(`[Udemy Progress Control] Section ${sectionIndex} has ${links.length} lectures.`);
 
-        const nestedInput = el.querySelector('input[type="checkbox"]');
-        if (nestedInput && nestedInput.checked) return true;
+        if (links.length === 0) return;
 
-        return false;
+        await processLectureList(links, `Sec ${sectionIndex}/${totalSections}`);
     }
 
     /**
-     * Triggers reliable click and change events compatible with React 18 event delegation.
+     * Automatically completes all lectures across the entire course.
      */
-    function triggerReactClick(element) {
-        const target = element.closest('label') || element;
-        target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
-        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-        target.click();
-        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-        target.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
-    }
-
-    /**
-     * Finds all lesson checkbox elements inside a given section.
-     */
-    function getLessonCheckboxes(sectionEl) {
-        const inputs = Array.from(sectionEl.querySelectorAll('input[type="checkbox"]'));
-        if (inputs.length > 0) return inputs;
-
-        return Array.from(sectionEl.querySelectorAll('label[data-purpose*="checkbox"], span.ud-custom-checkbox, div[data-purpose*="item-checkbox"]'));
-    }
-
-    /**
-     * Marks all lessons in a given section as completed (targetChecked = true) or uncompleted (false).
-     */
-    async function processSection(sectionEl, targetChecked, onProgress) {
-        await toggleSectionCollapse(sectionEl, true);
-        await sleep(100);
-
-        const checkboxes = getLessonCheckboxes(sectionEl);
-        console.log(`[Udemy Progress Control] Section contains ${checkboxes.length} lectures.`);
-
-        for (let j = 0; j < checkboxes.length; j++) {
-            const item = checkboxes[j];
-            const currentlyChecked = isItemChecked(item);
-
-            if (currentlyChecked !== targetChecked) {
-                if (onProgress) {
-                    onProgress(j + 1, checkboxes.length);
-                }
-                triggerReactClick(item);
-                await sleep(CONFIG.actionDelayMs);
-            }
-        }
-    }
-
-    /**
-     * Applies progress action to all sections in the course.
-     */
-    async function processAllCourseSections(sections, targetChecked) {
-        setAllButtonsBusy(true, targetChecked ? 'Starting complete...' : 'Starting reset...');
+    async function processAllCourseSections(sections) {
+        setRunningState(true, 'Starting Course Auto-Complete...');
         try {
             for (let i = 0; i < sections.length; i++) {
-                const section = sections[i];
-                const sectionTitle = section.querySelector('h3, h4, button span, [class*="section-title"]')?.textContent?.trim() || `Section ${i + 1}`;
-
-                await processSection(section, targetChecked, (currentLesson, totalLessons) => {
-                    setAllButtonsBusy(
-                        true,
-                        `${targetChecked ? 'Completing' : 'Resetting'} ${i + 1}/${sections.length} (${currentLesson}/${totalLessons})...`
-                    );
-                });
+                if (!isAutoRunning) break;
+                await processSection(sections[i], i + 1, sections.length);
             }
         } catch (err) {
-            console.error('[Udemy Progress Control] Error processing course:', err);
+            console.error('[Udemy Progress Control] Error during course auto-complete:', err);
         } finally {
-            setAllButtonsBusy(false, '✓ Finished!');
-            setTimeout(() => setAllButtonsBusy(false, ''), 2500);
+            const finishedMsg = isAutoRunning ? '✓ Course Finished!' : '⏹ Stopped';
+            setRunningState(false, finishedMsg);
+            setTimeout(() => updateStatus(''), 3000);
         }
+    }
+
+    /**
+     * Collects section container elements using resilient selectors.
+     */
+    function getSectionElements() {
+        const selectors = [
+            'div[data-purpose^="section-panel-"]',
+            'div[data-purpose="section-panel"]',
+            'div[class*="section--section-panel"]',
+            'div.ud-accordion-panel',
+            'div[class*="section-panel"]',
+            '#ct-sidebar-scroll-container div[data-purpose="curriculum-section-container"] > div',
+            'div[data-purpose="curriculum-section-container"] > div'
+        ];
+
+        for (const selector of selectors) {
+            const els = Array.from(document.querySelectorAll(selector));
+            const valid = els.filter((el) => el.querySelector('button[aria-expanded], [data-purpose*="section-title"], h3, h4'));
+            if (valid.length > 0) return valid;
+        }
+
+        const btns = Array.from(document.querySelectorAll('button[aria-expanded][data-purpose*="section-title"], button[aria-expanded]'));
+        if (btns.length > 0) {
+            return btns.map((btn) => btn.closest('[class*="section"], [data-purpose*="section"], .ud-accordion-panel') || btn.parentElement).filter(Boolean);
+        }
+
+        return [];
     }
 
     /**
      * Mounts custom action buttons to the course sidebar and individual sections.
      */
     function attachControls() {
-        // Prevent duplicate sidebar header mounting
         const sidebar = document.querySelector('section[data-purpose="sidebar"], div[data-purpose="curriculum-section-container"]');
         if (!sidebar) return;
 
@@ -287,21 +380,26 @@
             courseGroup.style.padding = '8px 16px';
             courseGroup.style.borderBottom = '1px solid #d1d7dc';
 
-            const completeAllBtn = createButton('✓ Complete Course', true, () => {
-                const currentSections = getSectionElements();
-                processAllCourseSections(currentSections, true);
+            const completeCurrentBtn = createButton('⚡ Complete Video', 'upc-btn-primary', async () => {
+                await completeCurrentLecture();
             });
 
-            const resetAllBtn = createButton('↺ Reset Course', false, () => {
+            const autoCourseBtn = createButton('🚀 Auto-Complete Course', 'upc-btn-secondary', () => {
                 const currentSections = getSectionElements();
-                processAllCourseSections(currentSections, false);
+                processAllCourseSections(currentSections);
             });
+
+            const stopBtn = createButton('⏹ Stop', 'upc-btn-stop', () => {
+                setRunningState(false, '⏹ Stopping...');
+            });
+            stopBtn.style.display = 'none';
 
             const statusBadge = document.createElement('span');
             statusBadge.className = 'upc-status-badge';
 
-            courseGroup.appendChild(completeAllBtn);
-            courseGroup.appendChild(resetAllBtn);
+            courseGroup.appendChild(completeCurrentBtn);
+            courseGroup.appendChild(autoCourseBtn);
+            courseGroup.appendChild(stopBtn);
             courseGroup.appendChild(statusBadge);
 
             courseActionsHeader.insertBefore(courseGroup, courseActionsHeader.firstChild);
@@ -309,7 +407,7 @@
 
         // 2. Section-level buttons
         const sections = getSectionElements();
-        sections.forEach((section) => {
+        sections.forEach((section, idx) => {
             if (section.querySelector('[data-upc-section-controls]')) return;
 
             const sectionGroup = document.createElement('div');
@@ -317,28 +415,18 @@
             sectionGroup.setAttribute('data-upc-section-controls', 'true');
             sectionGroup.style.padding = '4px 8px';
 
-            const checkSecBtn = createButton('Check Section', true, async () => {
-                setAllButtonsBusy(true, 'Updating section...');
-                await processSection(section, true, (cur, total) => {
-                    setAllButtonsBusy(true, `Checking (${cur}/${total})...`);
-                });
-                setAllButtonsBusy(false, '✓ Done');
-                setTimeout(() => setAllButtonsBusy(false, ''), 2000);
+            const autoSectionBtn = createButton('▶ Auto-Play Section', 'upc-btn-primary', async () => {
+                setRunningState(true, `Starting Section ${idx + 1}...`);
+                try {
+                    await processSection(section, idx + 1, sections.length);
+                } finally {
+                    setRunningState(false, '✓ Section Finished');
+                    setTimeout(() => updateStatus(''), 2500);
+                }
             });
 
-            const uncheckSecBtn = createButton('Uncheck Section', false, async () => {
-                setAllButtonsBusy(true, 'Updating section...');
-                await processSection(section, false, (cur, total) => {
-                    setAllButtonsBusy(true, `Unchecking (${cur}/${total})...`);
-                });
-                setAllButtonsBusy(false, '✓ Done');
-                setTimeout(() => setAllButtonsBusy(false, ''), 2000);
-            });
+            sectionGroup.appendChild(autoSectionBtn);
 
-            sectionGroup.appendChild(checkSecBtn);
-            sectionGroup.appendChild(uncheckSecBtn);
-
-            // Append right below the section title / header
             const headerEl = section.querySelector('button') || section.firstElementChild;
             if (headerEl && headerEl.parentNode) {
                 headerEl.parentNode.insertBefore(sectionGroup, headerEl.nextSibling);
@@ -349,48 +437,24 @@
     }
 
     /**
-     * Collects section container elements using resilient selectors.
-     */
-    function getSectionElements() {
-        const selectors = [
-            'div[data-purpose^="section-panel-"]',
-            'div[data-purpose="section-panel"]',
-            'div[class*="section--section-panel"]',
-            '#ct-sidebar-scroll-container div[data-purpose="curriculum-section-container"] > div',
-            'div[data-purpose="curriculum-section-container"] > div'
-        ];
-
-        for (const selector of selectors) {
-            const els = Array.from(document.querySelectorAll(selector));
-            if (els.length > 0) return els;
-        }
-
-        return [];
-    }
-
-    /**
      * Initializes the observer and monitoring loop for SPA navigation.
      */
     function init() {
         injectStyles();
-
-        // Initial attempt
         attachControls();
 
-        // Observe DOM changes to handle dynamic React rendering and navigation
         const observer = new MutationObserver(() => {
             attachControls();
         });
 
         observer.observe(document.body, {
             childList: true,
-            subtree: true
+            subtree: true,
         });
 
-        console.log('[Udemy Progress Control] Userscript initialized.');
+        console.log('[Udemy Progress Control] v2.0.0 Video Seeker Engine initialized.');
     }
 
-    // Run when ready
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);
     } else {

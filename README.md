@@ -1,22 +1,23 @@
 # Udemy Progress Control
 
-A clean, secure, and resilient Tampermonkey / Greasemonkey Userscript that allows you to easily mark or unmark completed lectures across individual sections or an entire Udemy course.
+A clean, secure, and resilient Tampermonkey / Greasemonkey Userscript that automatically completes Udemy lectures by fast-forwarding HTML5 videos to trigger Udemy's native completion event.
 
 ## Overview & Motivation
 
-Udemy's course player occasionally experiences bugs where completed lessons fail to be marked properly or state gets out of sync. Manually clicking through dozens or hundreds of lessons across multiple collapsible sections is tedious.
+In modern Udemy and enterprise portals (e.g. **IBM Learning** / Udemy Business), course completion requires that each video be watched past ~90% of its duration; clicking checkboxes manually in the sidebar is often disallowed or ignored by the backend.
 
-This userscript injects intuitive controls into the course sidebar, allowing you to:
-- **✓ Complete Course**: Expand and mark all lectures as completed across every section.
-- **↺ Reset Course**: Reset and uncheck all lectures across the entire course.
-- **Check Section / Uncheck Section**: Toggle progress for individual sections directly.
+This userscript solves that by injecting automated playback controls:
+- **`⚡ Complete Video`**: Fast-forwards the current lecture video to the final 1.5 seconds at 2x speed, triggering Udemy's native `ended` / progress event naturally.
+- **`▶ Auto-Play Section`**: Iterates through all lectures in a section, automatically opening each video, fast-forwarding to the end, and advancing to the next.
+- **`🚀 Auto-Complete Course`**: Walks through all sections and lectures across the entire course automatically.
+- **`⏹ Stop`**: Instantly halts any running automation loop at any moment.
 
-## Key Improvements Over Legacy Scripts
+## Key Features & Architecture
 
-- **Resilient DOM Handling**: Avoids brittle hardcoded child node traversal (`childNodes[2].childNodes[0]...`) by using dynamic semantic selectors and fallback strategies.
-- **SPA Navigation & React State Friendly**: Uses `MutationObserver` to ensure buttons remain available even after client-side route changes and dynamic re-renders.
-- **Throttled Action Execution**: Dispatches clicks with staggered timing (75ms delay) to prevent dropped API requests and race conditions on Udemy's backend.
-- **Visual Feedback & UI Polish**: Integrates with Udemy's purple/grey theme, displays real-time progress status badges, and disables buttons during ongoing operations to avoid duplicate requests.
+- **Native Video Event Triggering**: Fast-forwards HTML5 `<video>` tags so that Udemy's native video player and backend analytics naturally mark the lecture as 100% completed.
+- **Article & Quiz Support**: Automatically identifies and clicks "Mark as complete" for non-video lectures.
+- **SPA Navigation & React State Friendly**: Uses `MutationObserver` to ensure buttons remain available across client-side route changes and dynamic re-renders.
+- **Visual Feedback & UI Polish**: Real-time status text badge (`Sec 1/5 [3/12] Intro to LLMs...`), interactive disabled state during active loops, and an instant Stop button.
 - **Enterprise & Organization Portal Support**: Supports both standard Udemy (`www.udemy.com`) and enterprise/business portals (e.g. `ibm-learning.udemy.com`, `*.udemy.com`).
 - **Zero External Dependencies**: Pure vanilla JavaScript with no tracking, external calls, or unsafe `eval`.
 
