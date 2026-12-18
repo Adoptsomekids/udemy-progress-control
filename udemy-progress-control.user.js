@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      2.1.0
-// @description  Automatically completes Udemy lectures via HTML5 video fast-forwarding, robust sequential navigation, modal auto-dismiss, and zero-duplicate controls.
+// @version      2.2.0
+// @description  Automates complete Udemy course & section progression by expanding curriculum, seeking videos, and auto-dismissing rating modals.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -19,8 +19,8 @@
     const CONFIG = {
         videoSeekMarginSec: 1.2,   // Seek to (duration - 1.2s) to trigger completion
         videoPlaybackSpeed: 2.0,   // Play at 2x for the final moment
-        waitAfterSeekMs: 1600,     // Wait for video playback to finish and telemetry to sync
-        pageLoadTimeoutMs: 7000,   // Max time to wait for a lecture video to load
+        waitAfterSeekMs: 1800,     // Wait for video playback to finish and telemetry to sync
+        pageLoadTimeoutMs: 8000,   // Max time to wait for a lecture video to load
         pollIntervalMs: 200,
         btnClassPrefix: 'upc-btn',
     };
@@ -123,7 +123,6 @@
             }
         }
 
-        // Check for modal close buttons
         const modalClose = document.querySelector(
             'div[class*="modal"] button[data-purpose*="cancel"], div[class*="modal"] button[aria-label*="close" i], button[data-purpose="dont-ask-again"]'
         );
@@ -227,7 +226,7 @@
         dismissRatingModal();
         updateStatus('⚡ Seeking video...');
 
-        const video = await waitForVideoReady(4000);
+        const video = await waitForVideoReady(4500);
 
         if (video && video.duration && !isNaN(video.duration)) {
             const targetTime = Math.max(0, video.duration - CONFIG.videoSeekMarginSec);
@@ -277,54 +276,38 @@
     }
 
     /**
-     * Finds Udemy's native "Go to next item" navigation button.
+     * Expands all collapsed sections in the curriculum sidebar.
      */
-    function getNextLectureButton() {
-        const selectors = [
-            'button[data-purpose="go-to-next-item"]',
-            'button[data-purpose="next-lecture-button"]',
-            'a[data-purpose="go-to-next-item"]',
-            'button[data-purpose*="next"]',
-            'button[aria-label*="next" i]',
-            'a[aria-label*="next" i]',
-        ];
-
-        for (const sel of selectors) {
-            const btn = document.querySelector(sel);
-            if (btn && !btn.disabled && btn.offsetParent !== null) {
-                return btn;
-            }
+    async function expandAllSections() {
+        updateStatus('📂 Expanding sections...');
+        const collapsedButtons = Array.from(document.querySelectorAll('button[aria-expanded="false"]'));
+        for (const btn of collapsedButtons) {
+            btn.click();
+            await sleep(80);
         }
-        return null;
+        await sleep(400);
     }
 
     /**
-     * Finds the next lecture link directly in the sidebar curriculum list.
+     * Extracts all lecture links from the curriculum sidebar.
      */
-    function findNextSidebarLectureLink() {
-        const currentItem = document.querySelector('[class*="item--current"], [aria-current="true"], [data-purpose*="current"]');
-        if (!currentItem) return null;
+    function getAllCourseLectureLinks() {
+        const links = Array.from(document.querySelectorAll('a[href*="/learn/lecture/"], a[href*="/lecture/"]'));
+        const uniqueLinks = [];
+        const seenIds = new Set();
 
-        // Try next sibling in current section list
-        let nextSibling = currentItem.nextElementSibling;
-        while (nextSibling) {
-            const link = nextSibling.querySelector('a[href*="/learn/lecture/"]') || (nextSibling.tagName === 'A' ? nextSibling : null);
-            if (link) return link;
-            nextSibling = nextSibling.nextElementSibling;
-        }
-
-        // Try first link of next section
-        const currentSection = currentItem.closest('[data-purpose^="section-panel-"], [class*="section-panel"], .ud-accordion-panel');
-        if (currentSection) {
-            let nextSection = currentSection.nextElementSibling;
-            while (nextSection) {
-                const link = nextSection.querySelector('a[href*="/learn/lecture/"]');
-                if (link) return link;
-                nextSection = nextSection.nextElementSibling;
+        for (const link of links) {
+            const match = link.href.match(/\/lecture\/(\d+)/);
+            if (match) {
+                const id = match[1];
+                if (!seenIds.has(id)) {
+                    seenIds.add(id);
+                    uniqueLinks.push({ id, href: link.href, text: link.textContent?.trim() || `Lecture ${id}` });
+                }
             }
         }
 
-        return null;
+        return uniqueLinks;
     }
 
     /**
@@ -332,89 +315,123 @@
      */
     async function autoCompleteEntireCourse() {
         setRunningState(true, '🚀 Starting course auto-complete...');
-        let step = 1;
-        const maxSteps = 600; // Safety cap
 
         try {
-            while (isAutoRunning && step <= maxSteps) {
-                dismissRatingModal();
+            // 1. Expand all sections so every lecture is visible in DOM
+            await expandAllSections();
 
-                // 1. Complete current lecture video
-                updateStatus(`[Step ${step}] Completing lecture...`);
-                await completeCurrentLecture();
-                await sleep(800);
+            // 2. Collect all lecture entries
+            const lectures = getAllCourseLectureLinks();
+            console.log(`[Udemy Progress Control] Found ${lectures.length} total lectures in course.`);
+
+            if (lectures.length === 0) {
+                setRunningState(false, '⚠️ No lectures found in sidebar');
+                return;
+            }
+
+            // 3. Find starting index based on current URL
+            const currentMatch = window.location.pathname.match(/\/lecture\/(\d+)/);
+            const currentId = currentMatch ? currentMatch[1] : null;
+            let startIndex = currentId ? lectures.findIndex((l) => l.id === currentId) : 0;
+            if (startIndex === -1) startIndex = 0;
+
+            console.log(`[Udemy Progress Control] Starting from index ${startIndex + 1}/${lectures.length}`);
+
+            // 4. Iterate from current lecture to the end
+            for (let i = startIndex; i < lectures.length; i++) {
+                if (!isAutoRunning) break;
+
+                const item = lectures[i];
+                setRunningState(true, `[${i + 1}/${lectures.length}] ${item.text.substring(0, 22)}...`);
+
+                // Check if we are already on this lecture
+                const onCurrentPage = window.location.pathname.includes(`/lecture/${item.id}`);
+                if (!onCurrentPage) {
+                    // Find and click the link in sidebar
+                    const linkEl = document.querySelector(`a[href*="/lecture/${item.id}"]`);
+                    if (linkEl) {
+                        linkEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        linkEl.click();
+                    } else {
+                        window.location.href = item.href;
+                    }
+                    await sleep(2200);
+                }
 
                 if (!isAutoRunning) break;
-                dismissRatingModal();
 
-                // 2. Advance to next lecture
-                const nextBtn = getNextLectureButton();
-                if (nextBtn) {
-                    updateStatus(`[Step ${step}] Next lecture...`);
-                    nextBtn.click();
-                    step++;
-                    await sleep(1800);
-                } else {
-                    const nextLink = findNextSidebarLectureLink();
-                    if (nextLink) {
-                        updateStatus(`[Step ${step}] Next via sidebar...`);
-                        nextLink.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                        nextLink.click();
-                        step++;
-                        await sleep(1800);
-                    } else {
-                        console.log('[Udemy Progress Control] Reached end of course.');
-                        break;
-                    }
-                }
+                // Complete video / item
+                await completeCurrentLecture();
+                await sleep(800);
+                dismissRatingModal();
             }
         } catch (err) {
             console.error('[Udemy Progress Control] Error during course auto-complete:', err);
         } finally {
             const finishedMsg = isAutoRunning ? '✓ Course Finished!' : '⏹ Stopped';
             setRunningState(false, finishedMsg);
-            setTimeout(() => updateStatus(''), 3000);
+            setTimeout(() => updateStatus(''), 3500);
         }
     }
 
     /**
      * Automatically completes all lectures within a specific section.
      */
-    async function autoPlaySection(sectionEl, sectionIndex = 1) {
+    async function autoPlaySection(sectionHeaderBtn, sectionIndex = 1) {
         setRunningState(true, `Starting Section ${sectionIndex}...`);
 
         try {
-            // Expand section accordion
-            const toggleBtn = sectionEl.querySelector('button[aria-expanded], button[data-purpose*="section-title"], button[type="button"]');
-            if (toggleBtn && toggleBtn.getAttribute('aria-expanded') !== 'true') {
-                toggleBtn.click();
-                await sleep(350);
+            // Expand section if collapsed
+            if (sectionHeaderBtn.getAttribute('aria-expanded') === 'false') {
+                sectionHeaderBtn.click();
+                await sleep(400);
             }
 
-            const links = Array.from(sectionEl.querySelectorAll('a[href*="/learn/lecture/"]'));
-            console.log(`[Udemy Progress Control] Section ${sectionIndex} has ${links.length} lectures.`);
+            const sectionPanel = sectionHeaderBtn.closest('[data-purpose^="section-panel-"], [class*="section-panel"], .ud-accordion-panel') || sectionHeaderBtn.parentElement.parentElement;
+            const links = Array.from(sectionPanel.querySelectorAll('a[href*="/lecture/"]'));
 
-            for (let i = 0; i < links.length; i++) {
+            const uniqueSectionLectures = [];
+            const seenIds = new Set();
+            for (const link of links) {
+                const match = link.href.match(/\/lecture\/(\d+)/);
+                if (match && !seenIds.has(match[1])) {
+                    seenIds.add(match[1]);
+                    uniqueSectionLectures.push({ id: match[1], href: link.href, text: link.textContent?.trim() || `Lecture ${match[1]}` });
+                }
+            }
+
+            console.log(`[Udemy Progress Control] Section ${sectionIndex} has ${uniqueSectionLectures.length} lectures.`);
+
+            for (let i = 0; i < uniqueSectionLectures.length; i++) {
                 if (!isAutoRunning) break;
 
-                const link = links[i];
-                const title = link.textContent?.trim() || `Lecture ${i + 1}`;
-                setRunningState(true, `Sec ${sectionIndex} [${i + 1}/${links.length}] ${title.substring(0, 18)}...`);
+                const item = uniqueSectionLectures[i];
+                setRunningState(true, `Sec ${sectionIndex} [${i + 1}/${uniqueSectionLectures.length}] ${item.text.substring(0, 18)}...`);
 
-                link.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                link.click();
-                await sleep(1400);
+                const onCurrentPage = window.location.pathname.includes(`/lecture/${item.id}`);
+                if (!onCurrentPage) {
+                    const linkEl = sectionPanel.querySelector(`a[href*="/lecture/${item.id}"]`);
+                    if (linkEl) {
+                        linkEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        linkEl.click();
+                    } else {
+                        window.location.href = item.href;
+                    }
+                    await sleep(2200);
+                }
 
                 if (!isAutoRunning) break;
+
                 await completeCurrentLecture();
-                await sleep(600);
+                await sleep(800);
+                dismissRatingModal();
             }
         } catch (err) {
             console.error('[Udemy Progress Control] Error during section auto-play:', err);
         } finally {
             const finishedMsg = isAutoRunning ? '✓ Section Finished!' : '⏹ Stopped';
             setRunningState(false, finishedMsg);
-            setTimeout(() => updateStatus(''), 2500);
+            setTimeout(() => updateStatus(''), 3000);
         }
     }
 
@@ -478,7 +495,7 @@
             sectionGroup.style.padding = '2px 8px';
 
             const autoSectionBtn = createButton('▶ Auto-Play Section', 'upc-btn-primary', () => {
-                autoPlaySection(sectionPanel, idx + 1);
+                autoPlaySection(headerBtn, idx + 1);
             });
 
             sectionGroup.appendChild(autoSectionBtn);
@@ -507,7 +524,7 @@
             subtree: true,
         });
 
-        console.log('[Udemy Progress Control] v2.1.0 Engine initialized.');
+        console.log('[Udemy Progress Control] v2.2.0 Engine initialized.');
     }
 
     if (document.readyState === 'loading') {

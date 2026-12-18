@@ -29,13 +29,14 @@
    - Section containers: `div[data-purpose^="section-panel-"]`, `div[data-purpose="section-panel"]`, `div[class*="section--section-panel"]`
    - Section accordion toggle buttons: `button[aria-expanded]`, `button[data-purpose*="section-title"]`
    - Lesson checkboxes: `input[type="checkbox"]` inside section elements
-3. **Video Fast-Forward & Completion Engine (v2.1.0)**:
+3. **Video Fast-Forward & Completion Engine (v2.2.0)**:
+   - Expands all curriculum sections automatically on start to guarantee full DOM lecture discovery.
    - Targets HTML5 `<video>` element on the page, jumps `video.currentTime` to `(video.duration - 1.2s)`, and plays at 2x speed for the final second.
    - Triggers Udemy's native completion event and backend analytics beacon naturally, bypassing checkbox restrictions.
    - Auto-dismisses course review/rating popup prompts (`dismissRatingModal`) automatically ("Ask me later" / "Ask me at the end of the course").
-   - Advances sequentially across the course using native Next button detection and live sidebar links (immune to SPA DOM detachment).
+   - Advances sequentially across the course from current lecture to the end using URL ID indexing and direct SPA navigation.
    - Strict single-mount enforcement eliminates duplicate buttons.
-   - Includes real-time status feedback and an instant red `⏹ Stop` cancel button.
+   - Includes real-time status feedback (`[5/42] Intro to LLMs...`) and an instant red `⏹ Stop` cancel button.
 4. **SPA & React Re-render Handling**:
    - `MutationObserver` watches DOM changes to dynamically inject control buttons when the sidebar loads or updates during route changes.
 5. **UI & UX**:
@@ -53,5 +54,5 @@
 ## Current Status
 - Project scaffolded at `/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control`.
 - Added wildcard `@match` support for Udemy Business / organization subdomains (`ibm-learning.udemy.com`).
-- Version 2.1.0: Fixed button duplication, implemented auto-dismissal for review/rating popups, and improved course auto-complete navigation via live DOM & native Next buttons.
-- Pushed to GitHub remote repository (`v2.1.0`).
+- Version 2.2.0: Added `expandAllSections()` and direct lecture ID URL indexing for reliable full-course and section auto-progression.
+- Pushed to GitHub remote repository (`v2.2.0`).
