@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      3.0.0
-// @description  Automates Udemy course completion via state-machine video seeking, Up Next overlay clicking, live diagnostic HUD, and resilient auto-resume.
+// @version      3.1.0
+// @description  Automates Udemy course completion with high-performance throttled DOM monitoring, instant video seeking, and zero CPU lag.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -21,15 +21,16 @@
         videoPlaybackSpeed: 2.0,   // Play at 2x for the final moment
         waitAfterSeekMs: 1500,     // Wait for video playback to reach end & trigger "Up next"
         pageLoadTimeoutMs: 8000,   // Max time to wait for a lecture video to load
-        pollIntervalMs: 200,
+        pollIntervalMs: 250,
         btnClassPrefix: 'upc-btn',
     };
 
     let isAutoRunning = false;
+    let attachDebounceTimer = null;
     const logBuffer = [];
 
     /**
-     * Diagnostic logger that outputs to both browser console and in-page HUD.
+     * Diagnostic logger that outputs to console and in-page HUD.
      */
     function log(msg) {
         const time = new Date().toLocaleTimeString();
@@ -121,7 +122,7 @@
                 color: #4ade80;
                 padding: 6px 8px;
                 border-radius: 4px;
-                max-height: 90px;
+                max-height: 80px;
                 overflow-y: auto;
                 white-space: pre-wrap;
                 margin-top: 6px;
@@ -145,42 +146,33 @@
     }
 
     /**
-     * Automatically dismisses rating modals and "Check your skills" assessment prompts.
+     * Ultra-fast targeted dismiss for rating modals and banners without scanning whole DOM.
      */
     function dismissModalsAndBanners() {
-        const buttons = Array.from(document.querySelectorAll('button, a'));
+        // Fast exit: check if any modal or banner exists in DOM first
+        const activeDialog = document.querySelector('div[class*="modal"], div[class*="banner"], div[data-purpose*="modal"], [data-purpose*="banner"]');
+        if (!activeDialog) return false;
+
+        const buttons = Array.from(activeDialog.querySelectorAll('button, a'));
         for (const btn of buttons) {
             const text = btn.textContent?.trim().toLowerCase() || '';
-
-            // Rating popup: Ask me later / at the end
             if (
                 text.includes('ask me later') ||
                 text.includes('ask me at the end') ||
                 text.includes('pregúntame más tarde') ||
-                text.includes('pregúntame al final')
+                text.includes('pregúntame al final') ||
+                text === 'dismiss' ||
+                text === 'descartar'
             ) {
-                log('Auto-dismissing rating prompt...');
+                log('Dismissed popup/banner.');
                 btn.click();
                 return true;
             }
-
-            // Skills assessment banner: Dismiss button
-            if (text === 'dismiss' || text === 'descartar') {
-                const parentBanner = btn.closest('[class*="banner"], [class*="alert"], [class*="notification"], [data-purpose*="banner"]');
-                if (parentBanner || btn.getAttribute('data-purpose')?.includes('dismiss')) {
-                    log('Auto-dismissing skills banner...');
-                    btn.click();
-                    return true;
-                }
-            }
         }
 
-        // Close icon buttons on modal/banners
-        const modalClose = document.querySelector(
-            'div[class*="modal"] button[data-purpose*="cancel"], div[class*="modal"] button[aria-label*="close" i], button[data-purpose="dont-ask-again"], div[class*="banner"] button[aria-label*="close" i]'
-        );
-        if (modalClose) {
-            modalClose.click();
+        const closeBtn = activeDialog.querySelector('button[aria-label*="close" i], button[data-purpose*="cancel"], button[data-purpose="dont-ask-again"]');
+        if (closeBtn) {
+            closeBtn.click();
             return true;
         }
 
@@ -640,8 +632,6 @@
      * Mounts custom action buttons strictly inside the curriculum sidebar.
      */
     function attachControls() {
-        dismissModalsAndBanners();
-
         const sidebar = document.querySelector('section[data-purpose="sidebar"], div[data-purpose="curriculum-section-container"]');
         if (!sidebar) return;
 
@@ -711,30 +701,38 @@
     }
 
     /**
-     * Initializes the observer, monitoring loop, and auto-resume from sessionStorage.
+     * Debounced attachControls to prevent MutationObserver thrashing.
+     */
+    function scheduleAttachControls() {
+        if (attachDebounceTimer) return;
+        attachDebounceTimer = setTimeout(() => {
+            attachDebounceTimer = null;
+            attachControls();
+        }, 300);
+    }
+
+    /**
+     * Initializes the script with zero CPU thrashing.
      */
     function init() {
         injectStyles();
         attachControls();
 
-        setInterval(dismissModalsAndBanners, 1500);
+        // Lightweight check for dialogs only when needed
+        setInterval(dismissModalsAndBanners, 3000);
 
+        // Targeted observer with debounce
         const observer = new MutationObserver(() => {
-            attachControls();
+            scheduleAttachControls();
         });
 
-        observer.observe(document.body, {
+        const targetNode = document.querySelector('#ct-sidebar-scroll-container, section[data-purpose="sidebar"]') || document.body;
+        observer.observe(targetNode, {
             childList: true,
             subtree: true,
         });
 
-        const savedAuto = sessionStorage.getItem('upc_auto_running');
-        if (savedAuto === 'course') {
-            log('Resuming course auto-complete from sessionStorage...');
-            setTimeout(autoCompleteEntireCourse, 2000);
-        }
-
-        log('v3.0.0 Diagnostic Engine initialized.');
+        log('v3.1.0 Optimized Engine initialized.');
     }
 
     if (document.readyState === 'loading') {
