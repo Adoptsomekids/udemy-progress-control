@@ -29,9 +29,11 @@
    - Section containers: `div[data-purpose^="section-panel-"]`, `div[data-purpose="section-panel"]`, `div[class*="section--section-panel"]`
    - Section accordion toggle buttons: `button[aria-expanded]`, `button[data-purpose*="section-title"]`
    - Lesson checkboxes: `input[type="checkbox"]` inside section elements
-3. **Video Fast-Forward & Completion Engine (v2.5.0)**:
+3. **Video Fast-Forward & Completion Engine (v3.0.0)**:
+   - State-Machine Progression Loop: explicit verification of current lecture ID, media readiness (`waitForMediaReady`), video seeking, "Up next" overlay click, and next lecture navigation.
+   - Real-Time Sniffer HUD (`#upc-hud-logs`): in-page terminal box showing live event logs, lecture IDs, durations, seek operations, and navigation events in real time.
    - Seamless "Up next" Autoplay Button Clicker (`clickUpNextOverlayButton`): intercepts the circular countdown play overlay at the end of every video and clicks it instantly to transition immediately to the next video without waiting.
-   - Multi-phase lecture navigation fallback (`advanceToNextLecture`): checks Up Next overlay $\rightarrow$ player bottom bar $\rightarrow$ sidebar link/URL redirection.
+   - Multi-phase lecture navigation fallback (`navigateToLecture`): checks Up Next overlay $\rightarrow$ player bottom bar $\rightarrow$ sidebar link/URL redirection.
    - Auto-resume via `sessionStorage` (`upc_auto_running`) to survive and continue across any page navigations or refreshes.
    - Scopes section expansion strictly within `#ct-sidebar-scroll-container` / curriculum container.
    - Automatically re-activates "Course content" tab if active tab drifts.
@@ -58,5 +60,5 @@
 ## Current Status
 - Project scaffolded at `/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control`.
 - Added wildcard `@match` support for Udemy Business / organization subdomains (`ibm-learning.udemy.com`).
-- Version 2.5.0: Integrated automatic "Up next" circular overlay detection and click handler for instant video transitions.
-- Pushed to GitHub remote repository (`v2.5.0`).
+- Version 3.0.0: Redesigned around an explicit State Machine with integrated in-page Sniffer/Diagnostic HUD for live event tracking.
+- Pushed to GitHub remote repository (`v3.0.0`).

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      2.5.0
-// @description  Automates complete Udemy course & section progression by seeking videos, auto-clicking the "Up next" overlay, and auto-dismissing modals.
+// @version      3.0.0
+// @description  Automates Udemy course completion via state-machine video seeking, Up Next overlay clicking, live diagnostic HUD, and resilient auto-resume.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -26,9 +26,27 @@
     };
 
     let isAutoRunning = false;
+    const logBuffer = [];
 
     /**
-     * Injects base styles for control buttons.
+     * Diagnostic logger that outputs to both browser console and in-page HUD.
+     */
+    function log(msg) {
+        const time = new Date().toLocaleTimeString();
+        const formatted = `[${time}] ${msg}`;
+        console.log(`[Udemy Progress Control] ${msg}`);
+        logBuffer.push(formatted);
+        if (logBuffer.length > 50) logBuffer.shift();
+
+        const hudLog = document.getElementById('upc-hud-logs');
+        if (hudLog) {
+            hudLog.textContent = logBuffer.slice(-8).join('\n');
+            hudLog.scrollTop = hudLog.scrollHeight;
+        }
+    }
+
+    /**
+     * Injects base styles and diagnostic HUD styles.
      */
     function injectStyles() {
         if (document.getElementById('upc-custom-styles')) return;
@@ -95,6 +113,20 @@
                 color: #2d2f31;
                 margin-left: 4px;
             }
+            #upc-hud-logs {
+                font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+                font-size: 10px;
+                line-height: 1.3;
+                background: #1e1e24;
+                color: #4ade80;
+                padding: 6px 8px;
+                border-radius: 4px;
+                max-height: 90px;
+                overflow-y: auto;
+                white-space: pre-wrap;
+                margin-top: 6px;
+                display: none;
+            }
         `;
         document.head.appendChild(style);
     }
@@ -103,6 +135,14 @@
      * Async sleep helper.
      */
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    /**
+     * Extracts current lecture ID from URL path.
+     */
+    function getCurrentLectureId() {
+        const match = window.location.pathname.match(/\/lecture\/(\d+)/);
+        return match ? match[1] : null;
+    }
 
     /**
      * Automatically dismisses rating modals and "Check your skills" assessment prompts.
@@ -119,7 +159,7 @@
                 text.includes('pregúntame más tarde') ||
                 text.includes('pregúntame al final')
             ) {
-                console.log('[Udemy Progress Control] Auto-dismissing rating prompt...');
+                log('Auto-dismissing rating prompt...');
                 btn.click();
                 return true;
             }
@@ -128,7 +168,7 @@
             if (text === 'dismiss' || text === 'descartar') {
                 const parentBanner = btn.closest('[class*="banner"], [class*="alert"], [class*="notification"], [data-purpose*="banner"]');
                 if (parentBanner || btn.getAttribute('data-purpose')?.includes('dismiss')) {
-                    console.log('[Udemy Progress Control] Auto-dismissing skills banner...');
+                    log('Auto-dismissing skills banner...');
                     btn.click();
                     return true;
                 }
@@ -155,33 +195,43 @@
             'button[id*="tabs--"][data-purpose*="course-content"], button[data-purpose*="course-content"], button[data-purpose="tab-curriculum"], [role="tab"][data-purpose*="course-content"]'
         );
         if (courseContentTab && courseContentTab.getAttribute('aria-selected') === 'false') {
-            console.log('[Udemy Progress Control] Switching back to Course content tab...');
+            log('Switching back to Course content tab...');
             courseContentTab.click();
         }
     }
 
     /**
-     * Clicks the "Up next" autoplay overlay button if it is displayed on screen.
+     * Checks if the "Up next" autoplay overlay is currently visible.
+     */
+    function isUpNextOverlayVisible() {
+        const overlay = document.querySelector(
+            'div[class*="up-next"], div[data-purpose*="up-next"], [class*="up-next--container"], div[class*="end-screen"]'
+        );
+        return Boolean(overlay && overlay.offsetParent !== null);
+    }
+
+    /**
+     * Clicks the "Up next" autoplay overlay button if displayed on screen.
      */
     function clickUpNextOverlayButton() {
-        // Look for buttons inside Up Next overlay
         const upNextContainer = document.querySelector(
             'div[class*="up-next"], div[data-purpose*="up-next"], [class*="up-next--container"], div[class*="end-screen"]'
         );
 
         if (upNextContainer) {
-            const playBtn = upNextContainer.querySelector('button:not([class*="cancel"]), button[data-purpose*="play"], button[aria-label*="next" i]') || upNextContainer.querySelector('button');
+            const playBtn =
+                upNextContainer.querySelector('button:not([class*="cancel"]), button[data-purpose*="play"], button[aria-label*="next" i]') ||
+                upNextContainer.querySelector('button');
             if (playBtn) {
-                console.log('[Udemy Progress Control] Clicking "Up next" autoplay button...');
+                log('Clicking "Up next" autoplay button...');
                 playBtn.click();
                 return true;
             }
         }
 
-        // Alternative explicit selector for play next button
         const explicitNextBtn = document.querySelector('button[data-purpose="play-next-button"], button[data-purpose="next-lecture-button"]');
         if (explicitNextBtn) {
-            console.log('[Udemy Progress Control] Clicking explicit next lecture button...');
+            log('Clicking explicit next lecture button...');
             explicitNextBtn.click();
             return true;
         }
@@ -209,6 +259,11 @@
         stopBtns.forEach((btn) => {
             btn.style.display = running ? 'inline-flex' : 'none';
         });
+
+        const hudLog = document.getElementById('upc-hud-logs');
+        if (hudLog) {
+            hudLog.style.display = running ? 'block' : 'none';
+        }
 
         const actionBtns = document.querySelectorAll(`.${CONFIG.btnClassPrefix}:not(.upc-btn-stop)`);
         actionBtns.forEach((btn) => {
@@ -243,9 +298,9 @@
     }
 
     /**
-     * Waits for the video element or content container to be ready.
+     * Waits for the video element or content container to be ready with valid duration.
      */
-    function waitForVideoReady(timeoutMs = CONFIG.pageLoadTimeoutMs) {
+    function waitForMediaReady(timeoutMs = CONFIG.pageLoadTimeoutMs) {
         return new Promise((resolve) => {
             const start = Date.now();
             const interval = setInterval(() => {
@@ -254,7 +309,7 @@
                 const video = getVideoElement();
                 if (video && video.duration && !isNaN(video.duration) && video.duration > 0) {
                     clearInterval(interval);
-                    resolve(video);
+                    resolve({ type: 'video', element: video });
                     return;
                 }
 
@@ -262,13 +317,14 @@
                 const nonVideoContent = document.querySelector('div[data-purpose="article-viewer"], button[data-purpose*="complete"]');
                 if (nonVideoContent) {
                     clearInterval(interval);
-                    resolve(null);
+                    resolve({ type: 'article', element: nonVideoContent });
                     return;
                 }
 
                 if (Date.now() - start > timeoutMs) {
                     clearInterval(interval);
-                    resolve(getVideoElement());
+                    const fallbackVid = getVideoElement();
+                    resolve(fallbackVid ? { type: 'video', element: fallbackVid } : null);
                 }
             }, CONFIG.pollIntervalMs);
         });
@@ -281,11 +337,12 @@
         dismissModalsAndBanners();
         updateStatus('⚡ Seeking video...');
 
-        const video = await waitForVideoReady(4500);
+        const media = await waitForMediaReady(4500);
 
-        if (video && video.duration && !isNaN(video.duration)) {
+        if (media && media.type === 'video' && media.element.duration > 0) {
+            const video = media.element;
             const targetTime = Math.max(0, video.duration - CONFIG.videoSeekMarginSec);
-            console.log(`[Udemy Progress Control] Seeking video to ${targetTime.toFixed(1)}s / ${video.duration.toFixed(1)}s`);
+            log(`Fast-forwarding video to ${targetTime.toFixed(1)}s / ${video.duration.toFixed(1)}s`);
 
             video.currentTime = targetTime;
             video.playbackRate = CONFIG.videoPlaybackSpeed;
@@ -297,14 +354,14 @@
                 try {
                     await video.play();
                 } catch (err) {
-                    console.warn('[Udemy Progress Control] Playback trigger warning:', err);
+                    log(`Play exception: ${err.message}`);
                 }
             }
 
-            // Wait for video to finish and "Up next" overlay to appear
+            // Await video completion or "Up next" overlay
             let waited = 0;
             while (waited < CONFIG.waitAfterSeekMs) {
-                if (video.ended || document.querySelector('[class*="up-next"], [data-purpose*="up-next"]')) {
+                if (video.ended || isUpNextOverlayVisible()) {
                     break;
                 }
                 await sleep(150);
@@ -317,33 +374,23 @@
             return true;
         }
 
-        // Non-video lecture: try clicking "Mark as Complete" button
+        // Non-video lecture: click Mark as Complete
         const markCompleteBtn = document.querySelector('button[data-purpose="mark-as-complete"], button[data-purpose*="complete"]');
         if (markCompleteBtn) {
-            console.log('[Udemy Progress Control] Clicking mark-as-complete button for article/quiz');
+            log('Clicking mark-as-complete button for article/quiz');
             markCompleteBtn.click();
             await sleep(800);
             updateStatus('✓ Item completed!');
             return true;
         }
 
-        // Fallback: check sidebar checkbox for current lecture
-        const currentItem = document.querySelector('[class*="item--current"], [aria-current="true"]');
-        if (currentItem) {
-            const checkbox = currentItem.querySelector('input[type="checkbox"]');
-            if (checkbox && !checkbox.checked) {
-                checkbox.click();
-                await sleep(500);
-            }
-        }
-
         return false;
     }
 
     /**
-     * Triggers robust navigation to a specific lecture link with full event simulation.
+     * Triggers robust navigation to a specific lecture link with full pointer simulation.
      */
-    function triggerLectureNavigation(linkEl, targetHref) {
+    function triggerLectureClick(linkEl, targetHref) {
         if (!linkEl) {
             if (targetHref) window.location.href = targetHref;
             return;
@@ -364,44 +411,23 @@
     }
 
     /**
-     * Advances to the next lecture using Up Next overlay, player buttons, or direct link.
+     * Navigates to a target lecture with SPA event trigger and fallback to hard location change.
      */
-    async function advanceToNextLecture(nextItem) {
-        // 1. Try clicking "Up next" overlay button first (seamless instant transition)
-        const clickedUpNext = clickUpNextOverlayButton();
-        if (clickedUpNext) {
-            await sleep(1800);
-            return true;
-        }
+    async function navigateToLecture(targetItem, timeoutMs = 3500) {
+        const linkEl = document.querySelector(`a[href*="/lecture/${targetItem.id}"]`);
+        triggerLectureClick(linkEl, targetItem.href);
 
-        // 2. Try clicking bottom player "Go to next item" button
-        const playerNextBtn = document.querySelector('button[data-purpose="go-to-next-item"], a[data-purpose="go-to-next-item"]');
-        if (playerNextBtn && !playerNextBtn.disabled) {
-            console.log('[Udemy Progress Control] Clicking player bottom next button...');
-            playerNextBtn.click();
-            await sleep(1800);
-            return true;
-        }
-
-        // 3. Fallback: navigate using sidebar link or URL
-        if (nextItem) {
-            const linkEl = document.querySelector(`a[href*="/lecture/${nextItem.id}"]`);
-            triggerLectureNavigation(linkEl, nextItem.href);
-
-            const start = Date.now();
-            while (Date.now() - start < 3500) {
-                if (window.location.pathname.includes(`/lecture/${nextItem.id}`)) {
-                    return true;
-                }
-                await sleep(200);
+        const start = Date.now();
+        while (Date.now() - start < timeoutMs) {
+            if (getCurrentLectureId() === targetItem.id) {
+                return true;
             }
-
-            console.warn(`[Udemy Progress Control] Forcing direct URL navigation for lecture ${nextItem.id}...`);
-            window.location.href = nextItem.href;
-            await sleep(3000);
-            return false;
+            await sleep(200);
         }
 
+        log(`SPA navigation timed out for lecture ${targetItem.id}, navigating directly...`);
+        window.location.href = targetItem.href;
+        await sleep(3000);
         return false;
     }
 
@@ -415,9 +441,7 @@
         const sidebarContainer = document.querySelector('#ct-sidebar-scroll-container, div[data-purpose="curriculum-section-container"], section[data-purpose="sidebar"]');
         if (!sidebarContainer) return;
 
-        const sectionButtons = Array.from(
-            sidebarContainer.querySelectorAll('button[aria-expanded="false"]')
-        );
+        const sectionButtons = Array.from(sidebarContainer.querySelectorAll('button[aria-expanded="false"]'));
 
         for (const btn of sectionButtons) {
             const isSectionHeader =
@@ -461,17 +485,18 @@
     }
 
     /**
-     * Automatically completes all lectures across the entire course.
+     * State machine engine that processes lectures sequentially across the entire course.
      */
     async function autoCompleteEntireCourse() {
         sessionStorage.setItem('upc_auto_running', 'course');
         setRunningState(true, '🚀 Starting course auto-complete...');
+        log('--- Course Auto-Complete Started ---');
 
         try {
             await expandAllSections();
 
             const lectures = getAllCourseLectureLinks();
-            console.log(`[Udemy Progress Control] Found ${lectures.length} total lectures in course.`);
+            log(`Found ${lectures.length} total lectures in curriculum.`);
 
             if (lectures.length === 0) {
                 sessionStorage.removeItem('upc_auto_running');
@@ -479,43 +504,54 @@
                 return;
             }
 
-            const currentMatch = window.location.pathname.match(/\/lecture\/(\d+)/);
-            const currentId = currentMatch ? currentMatch[1] : null;
-            let startIndex = currentId ? lectures.findIndex((l) => l.id === currentId) : 0;
-            if (startIndex === -1) startIndex = 0;
+            const currentId = getCurrentLectureId();
+            let index = currentId ? lectures.findIndex((l) => l.id === currentId) : 0;
+            if (index === -1) index = 0;
 
-            console.log(`[Udemy Progress Control] Starting from index ${startIndex + 1}/${lectures.length}`);
+            log(`Starting from lecture index ${index + 1}/${lectures.length}`);
 
-            for (let i = startIndex; i < lectures.length; i++) {
-                if (!isAutoRunning && sessionStorage.getItem('upc_auto_running') !== 'course') break;
+            while (isAutoRunning && index < lectures.length) {
+                const item = lectures[index];
+                log(`[${index + 1}/${lectures.length}] ${item.text} (ID: ${item.id})`);
+                setRunningState(true, `[${index + 1}/${lectures.length}] ${item.text.substring(0, 20)}...`);
 
-                const item = lectures[i];
-                setRunningState(true, `[${i + 1}/${lectures.length}] ${item.text.substring(0, 22)}...`);
-
-                // Ensure we are on this lecture
-                const onCurrentPage = window.location.pathname.includes(`/lecture/${item.id}`);
-                if (!onCurrentPage) {
-                    await advanceToNextLecture(item);
+                // 1. Ensure we are on this lecture
+                if (getCurrentLectureId() !== item.id) {
+                    log(`Switching lecture to ID ${item.id}...`);
+                    await navigateToLecture(item);
                     await sleep(1500);
                 }
 
                 if (!isAutoRunning && sessionStorage.getItem('upc_auto_running') !== 'course') break;
 
-                // 1. Complete current video / item (triggers Up Next overlay)
+                // 2. Complete current lecture video / item
                 await completeCurrentLecture();
                 await sleep(500);
                 dismissModalsAndBanners();
 
-                // 2. Advance to the next item
-                const nextItem = i + 1 < lectures.length ? lectures[i + 1] : null;
+                // 3. Advance to the next item
+                const nextItem = index + 1 < lectures.length ? lectures[index + 1] : null;
                 if (nextItem && isAutoRunning) {
-                    setRunningState(true, `Advancing to [${i + 2}/${lectures.length}]...`);
-                    await advanceToNextLecture(nextItem);
-                    await sleep(1500);
+                    log(`Advancing to [${index + 2}/${lectures.length}]...`);
+
+                    const clickedUpNext = clickUpNextOverlayButton();
+                    if (clickedUpNext) {
+                        log('Clicked "Up next" autoplay overlay.');
+                        await sleep(2000);
+                    } else {
+                        log(`Navigating to lecture ${nextItem.id}...`);
+                        await navigateToLecture(nextItem);
+                        await sleep(1500);
+                    }
+                    index++;
+                } else {
+                    log('Course complete reached!');
+                    break;
                 }
             }
         } catch (err) {
-            console.error('[Udemy Progress Control] Error during course auto-complete:', err);
+            log(`Error during course auto-complete: ${err.message}`);
+            console.error('[Udemy Progress Control] Error:', err);
         } finally {
             sessionStorage.removeItem('upc_auto_running');
             const finishedMsg = isAutoRunning ? '✓ Course Finished!' : '⏹ Stopped';
@@ -525,11 +561,12 @@
     }
 
     /**
-     * Automatically completes all lectures within a specific section.
+     * State machine engine that processes lectures within a specific section.
      */
     async function autoPlaySection(sectionHeaderBtn, sectionIndex = 1) {
         sessionStorage.setItem('upc_auto_running', `section_${sectionIndex}`);
         setRunningState(true, `Starting Section ${sectionIndex}...`);
+        log(`--- Section ${sectionIndex} Auto-Play Started ---`);
 
         try {
             ensureCourseContentTabActive();
@@ -552,7 +589,7 @@
                 }
             }
 
-            console.log(`[Udemy Progress Control] Section ${sectionIndex} has ${uniqueSectionLectures.length} lectures.`);
+            log(`Section ${sectionIndex} has ${uniqueSectionLectures.length} lectures.`);
 
             if (uniqueSectionLectures.length === 0) {
                 sessionStorage.removeItem('upc_auto_running');
@@ -564,11 +601,11 @@
                 if (!isAutoRunning && !sessionStorage.getItem('upc_auto_running')?.startsWith('section_')) break;
 
                 const item = uniqueSectionLectures[i];
+                log(`Sec ${sectionIndex} [${i + 1}/${uniqueSectionLectures.length}] ${item.text}`);
                 setRunningState(true, `Sec ${sectionIndex} [${i + 1}/${uniqueSectionLectures.length}] ${item.text.substring(0, 18)}...`);
 
-                const onCurrentPage = window.location.pathname.includes(`/lecture/${item.id}`);
-                if (!onCurrentPage) {
-                    await advanceToNextLecture(item);
+                if (getCurrentLectureId() !== item.id) {
+                    await navigateToLecture(item);
                     await sleep(1500);
                 }
 
@@ -580,12 +617,17 @@
 
                 const nextItem = i + 1 < uniqueSectionLectures.length ? uniqueSectionLectures[i + 1] : null;
                 if (nextItem && isAutoRunning) {
-                    await advanceToNextLecture(nextItem);
-                    await sleep(1500);
+                    const clickedUpNext = clickUpNextOverlayButton();
+                    if (clickedUpNext) {
+                        await sleep(2000);
+                    } else {
+                        await navigateToLecture(nextItem);
+                        await sleep(1500);
+                    }
                 }
             }
         } catch (err) {
-            console.error('[Udemy Progress Control] Error during section auto-play:', err);
+            log(`Error during section auto-play: ${err.message}`);
         } finally {
             sessionStorage.removeItem('upc_auto_running');
             const finishedMsg = isAutoRunning ? '✓ Section Finished!' : '⏹ Stopped';
@@ -603,7 +645,7 @@
         const sidebar = document.querySelector('section[data-purpose="sidebar"], div[data-purpose="curriculum-section-container"]');
         if (!sidebar) return;
 
-        // 1. Course-level buttons (Strict Single Mount via ID inside sidebar)
+        // 1. Course-level buttons & HUD Console
         if (!document.getElementById('upc-course-controls-bar')) {
             const courseGroup = document.createElement('div');
             courseGroup.id = 'upc-course-controls-bar';
@@ -628,16 +670,20 @@
             const statusBadge = document.createElement('span');
             statusBadge.className = 'upc-status-badge';
 
+            const hudLog = document.createElement('div');
+            hudLog.id = 'upc-hud-logs';
+
             courseGroup.appendChild(completeCurrentBtn);
             courseGroup.appendChild(autoCourseBtn);
             courseGroup.appendChild(stopBtn);
             courseGroup.appendChild(statusBadge);
+            courseGroup.appendChild(hudLog);
 
             const mountParent = document.querySelector('section[data-purpose="sidebar"] > div, #ct-sidebar-scroll-container') || sidebar;
             mountParent.insertBefore(courseGroup, mountParent.firstChild);
         }
 
-        // 2. Section-level buttons (Strictly attached to sidebar section title buttons)
+        // 2. Section-level buttons
         const sidebarContainer = document.querySelector('#ct-sidebar-scroll-container, div[data-purpose="curriculum-section-container"], section[data-purpose="sidebar"]') || document;
         const sectionHeaders = Array.from(
             sidebarContainer.querySelectorAll('button[data-purpose*="section-title"], button[aria-expanded][id^="accordion-panel-title-"]')
@@ -647,7 +693,6 @@
             const sectionPanel = headerBtn.closest('[data-purpose^="section-panel-"], [class*="section-panel"], .ud-accordion-panel') || headerBtn.parentElement;
             if (!sectionPanel) return;
 
-            // Prevent duplicate section buttons
             if (sectionPanel.querySelector('[data-upc-section-controls]')) return;
 
             const sectionGroup = document.createElement('div');
@@ -661,7 +706,6 @@
 
             sectionGroup.appendChild(autoSectionBtn);
 
-            // Insert directly after the header button
             headerBtn.parentNode.insertBefore(sectionGroup, headerBtn.nextSibling);
         });
     }
@@ -673,7 +717,6 @@
         injectStyles();
         attachControls();
 
-        // Continuous lightweight watcher for rating modal & skills banner auto-dismissal
         setInterval(dismissModalsAndBanners, 1500);
 
         const observer = new MutationObserver(() => {
@@ -685,14 +728,13 @@
             subtree: true,
         });
 
-        // Auto-resume if active progression was interrupted by page reload
         const savedAuto = sessionStorage.getItem('upc_auto_running');
         if (savedAuto === 'course') {
-            console.log('[Udemy Progress Control] Resuming course auto-complete from sessionStorage...');
+            log('Resuming course auto-complete from sessionStorage...');
             setTimeout(autoCompleteEntireCourse, 2000);
         }
 
-        console.log('[Udemy Progress Control] v2.5.0 Engine initialized.');
+        log('v3.0.0 Diagnostic Engine initialized.');
     }
 
     if (document.readyState === 'loading') {
