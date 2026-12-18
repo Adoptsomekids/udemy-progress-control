@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      5.0.0
+// @version      5.1.0
 // @description  Automates complete Udemy course progression via continuous video fast-forwarding, instant Up Next triggering, and zero scroll jumping.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
@@ -178,50 +178,118 @@
     }
 
     /**
-     * Triggers the next lecture by clicking any available player Next trigger or Up Next button.
+     * Deep click helper that dispatches pointer, mouse, and native click events to satisfy React synthetic listeners.
      */
-    async function clickAnyNextTrigger() {
-        // 1. Up next overlay buttons
-        const upNextOverlays = Array.from(
-            document.querySelectorAll(
-                'div[data-purpose="up-next"], div[class*="up-next"], div[class*="end-screen"], div[class*="autoplay"]'
-            )
-        );
+    function triggerDeepClick(element) {
+        if (!element) return;
+        try {
+            element.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+            element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+            element.focus();
+            element.click();
+            element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+            element.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }));
+        } catch {
+            element.click();
+        }
+    }
 
-        for (const overlay of upNextOverlays) {
-            const playBtn =
-                overlay.querySelector('button[data-purpose="play-next-button"], button[data-purpose*="play"], button.ud-btn-primary') ||
-                Array.from(overlay.querySelectorAll('button')).find((b) => !b.textContent?.toLowerCase().includes('cancel'));
+    /**
+     * Triggers the next lecture instantly by detecting and clicking any available Up Next or player Next button.
+     */
+    function clickAnyNextTrigger() {
+        // 1. Direct Up Next overlay play buttons (center circular button, countdown play icon, primary action)
+        const overlaySelectors = [
+            'button[data-purpose="play-next-button"]',
+            'button[data-purpose="play-button"]',
+            'button[data-purpose="up-next-play"]',
+            'button[data-purpose*="play-next"]',
+            'button[data-purpose*="up-next"]',
+            'a[data-purpose*="up-next"]',
+            'div[data-purpose*="up-next"] button:not([class*="cancel"])',
+            'div[class*="up-next"] button:not([class*="cancel"])',
+            'div[class*="end-screen"] button:not([class*="cancel"])',
+            'div[class*="autoplay"] button:not([class*="cancel"])',
+            'div[class*="overlay"] button[class*="play"]',
+            'div[class*="overlay"] button[data-purpose*="play"]',
+            'button[aria-label*="Play next" i]',
+            'button[aria-label*="Siguiente" i]',
+            'button[aria-label*="Next" i]',
+            'button[aria-label*="Reproducir" i]',
+        ];
 
-            if (playBtn) {
-                log('Clicking "Up next" autoplay play button...');
-                playBtn.click();
-                return true;
+        for (const sel of overlaySelectors) {
+            const btn = document.querySelector(sel);
+            if (btn && !btn.disabled) {
+                const label = (btn.textContent || btn.getAttribute('aria-label') || '').toLowerCase();
+                if (!label.includes('cancel') && !label.includes('cancelar')) {
+                    log(`⚡ Instant Up Next trigger: ${sel}`);
+                    triggerDeepClick(btn);
+                    return true;
+                }
             }
         }
 
-        // 2. Native player next button
+        // 2. Scan all overlay / end-screen containers for playable action buttons
+        const overlayContainers = Array.from(
+            document.querySelectorAll(
+                'div[data-purpose*="up-next"], div[class*="up-next"], div[class*="end-screen"], div[class*="autoplay"], div[class*="playback-overlay"], [data-purpose="video-controls"]'
+            )
+        );
+
+        for (const container of overlayContainers) {
+            const candidateButtons = Array.from(container.querySelectorAll('button, a[href*="/lecture/"]'));
+            for (const b of candidateButtons) {
+                const text = (b.textContent || b.getAttribute('aria-label') || '').toLowerCase();
+                if (!text.includes('cancel') && !text.includes('cancelar') && !b.disabled) {
+                    log('⚡ Instant Up Next trigger: Container action button');
+                    triggerDeepClick(b);
+                    return true;
+                }
+            }
+        }
+
+        // 3. Player bottom control bar "Go to next item" button
         const exactSelectors = [
             'button[data-purpose="go-to-next-item"]',
             'button[data-purpose="next-lecture-button"]',
             'a[data-purpose="go-to-next-item"]',
+            'a[data-purpose="next-lecture-button"]',
             'button[data-purpose="next-item"]',
+            'a[data-purpose="next-item"]',
         ];
 
         for (const sel of exactSelectors) {
             const btn = document.querySelector(sel);
             if (btn && !btn.disabled) {
-                log(`Clicking player next button (${sel})...`);
-                btn.click();
+                log(`⚡ Triggered player next button (${sel})`);
+                triggerDeepClick(btn);
                 return true;
             }
         }
 
-        // 3. Click center of video player
+        // 4. Text match fallback for on-screen "Up next" / "Siguiente" headers
+        const headings = Array.from(document.querySelectorAll('h2, h3, h4, span, div'));
+        for (const el of headings) {
+            if (el.children.length === 0) {
+                const t = el.textContent?.trim().toLowerCase();
+                if (t === 'up next' || t === 'siguiente' || t === 'reproducir a continuación') {
+                    const card = el.closest('div[class*="card"], div[class*="container"], div[class*="overlay"], div') || el.parentElement;
+                    const actionBtn = card?.querySelector('button:not([class*="cancel"]), a[href*="/lecture/"]');
+                    if (actionBtn && !actionBtn.disabled) {
+                        log('⚡ Triggered button beside "Up next" header');
+                        triggerDeepClick(actionBtn);
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // 5. Fallback: click video element / parent to dismiss pause overlay
         const vid = getVideoElement();
         if (vid) {
-            vid.click();
-            vid.parentElement?.click();
+            triggerDeepClick(vid);
+            triggerDeepClick(vid.parentElement);
         }
 
         return false;
@@ -414,16 +482,30 @@
 
                     // 3. Wait for video to finish / trigger ended event
                     let waitTime = 0;
-                    while (isAutoRunning && waitTime < 3000 && !video.ended && video.currentTime < duration - 0.2) {
-                        await sleep(150);
-                        waitTime += 150;
+                    while (isAutoRunning && waitTime < 2500 && !video.ended && video.currentTime < duration - 0.2) {
+                        await sleep(100);
+                        waitTime += 100;
                     }
 
                     dismissModalsAndBanners();
-                    log(`[Lecture ${step}] Completed! Triggering next lecture...`);
+                    log(`[Lecture ${step}] Completed! Fast-clicking "Up next" / Next lecture...`);
 
-                    // 4. Click Up Next / Next button to skip countdown
-                    await clickAnyNextTrigger();
+                    // 4. High-frequency aggressive polling loop (every 80ms) to click Up Next the exact millisecond it appears
+                    let clickedNext = false;
+                    let clickPollCount = 0;
+                    while (isAutoRunning && clickPollCount < 35) {
+                        dismissModalsAndBanners();
+                        if (clickAnyNextTrigger()) {
+                            clickedNext = true;
+                            break;
+                        }
+                        await sleep(80);
+                        clickPollCount++;
+                    }
+
+                    if (!clickedNext) {
+                        clickAnyNextTrigger();
+                    }
 
                     // 5. Wait for the new video to load
                     const prevId = currentId;
@@ -434,8 +516,8 @@
                     let nextLoaded = false;
                     while (isAutoRunning && navWait < 10000) {
                         dismissModalsAndBanners();
-                        await sleep(300);
-                        navWait += 300;
+                        await sleep(200);
+                        navWait += 200;
 
                         const newId = getCurrentLectureId();
                         const newVid = getVideoElement();
@@ -447,9 +529,9 @@
                             break;
                         }
 
-                        // Re-trigger click if still on end screen
-                        if (navWait % 1500 === 0) {
-                            await clickAnyNextTrigger();
+                        // Re-trigger click rapidly if still on end screen
+                        if (navWait % 400 === 0) {
+                            clickAnyNextTrigger();
                         }
                     }
 
@@ -623,7 +705,7 @@
             setTimeout(runContinuousProgressionLoop, 1800);
         }
 
-        log('v5.0.0 Continuous Watcher Engine ready.');
+        log('v5.1.0 Instant Up Next & Continuous Watcher Engine ready.');
     }
 
     if (document.readyState === 'loading') {

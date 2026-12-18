@@ -25,14 +25,14 @@
 ├── package.json                    # Minimal package metadata & test scripts
 ├── README.md                       # Comprehensive user guide & installation instructions
 ├── CHAT_CONTEXT.md                 # Complete project context, architecture, and bugfix history
-└── udemy-progress-control.user.js   # Production Tampermonkey userscript (v5.0.0)
+└── udemy-progress-control.user.js   # Production Tampermonkey userscript (v5.1.0)
 ```
 
 ## Key Technical Specifications & Metadata
 1. **Tampermonkey Header**:
    - `@name Udemy Progress Control`
    - `@namespace https://github.com/Adoptsomekids/udemy-progress-control`
-   - `@version 5.0.0`
+   - `@version 5.1.0`
    - `@match https://www.udemy.com/course/*`
    - `@match https://*.udemy.com/course/*` (Supports all enterprise subdomains e.g. `ibm-learning.udemy.com`)
    - `@match https://udemy.com/course/*`
@@ -89,6 +89,11 @@
 ### v5.0.0: Continuous Video Watcher Engine (Zero Jitter & Scroll Free)
 - **Decoupled from Sidebar DOM**: Replaced all sidebar accordion expanding and DOM link scrolling with a continuous HTML5 video watcher loop.
 - **Direct Video Player Pipeline**: Directly fast-forwards the active `<video>` player, waits for completion, triggers the Up Next or Next Item buttons, and watches for video duration/ID changes to proceed seamlessly.
+
+### v5.1.0: Instant Up Next Overlay Autoplay Clicker (Eliminated Countdown Wait)
+- **Aggressive 80ms Polling Loop**: Instead of waiting for Udemy's 5–10s countdown to expire, polls every 80ms the moment video completion is reached.
+- **Multi-Event React Synthetic Triggers**: Dispatches `pointerdown` $\rightarrow$ `mousedown` $\rightarrow$ `focus` $\rightarrow$ `click` $\rightarrow$ `mouseup` $\rightarrow$ `pointerup` on the circular play button or overlay action.
+- **Expanded Selector Matchers**: Covers `button[data-purpose*="play-next"]`, `button[data-purpose="up-next-play"]`, `button[aria-label*="Siguiente" i]`, end-screen containers, and control bar next items.
 
 ## Controls & Usage in Browser
 1. **`⚡ Complete Video`**: Seeks the currently active video to the final second and triggers completion.
