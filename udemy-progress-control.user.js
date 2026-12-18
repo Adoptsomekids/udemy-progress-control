@@ -1,10 +1,12 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      1.0.0
-// @description  Automatically check or uncheck completed lessons across sections or entire Udemy courses with robust DOM handling.
+// @version      1.1.0
+// @description  Automatically check or uncheck completed lessons across sections or entire Udemy courses (supports Udemy Business/organization portals).
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
+// @match        https://*.udemy.com/course/*
+// @match        https://udemy.com/course/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=udemy.com
 // @grant        none
 // @run-at       document-idle

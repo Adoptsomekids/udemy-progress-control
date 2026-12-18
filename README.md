@@ -17,6 +17,7 @@ This userscript injects intuitive controls into the course sidebar, allowing you
 - **SPA Navigation & React State Friendly**: Uses `MutationObserver` to ensure buttons remain available even after client-side route changes and dynamic re-renders.
 - **Throttled Action Execution**: Dispatches clicks with staggered timing (75ms delay) to prevent dropped API requests and race conditions on Udemy's backend.
 - **Visual Feedback & UI Polish**: Integrates with Udemy's purple/grey theme, displays real-time progress status badges, and disables buttons during ongoing operations to avoid duplicate requests.
+- **Enterprise & Organization Portal Support**: Supports both standard Udemy (`www.udemy.com`) and enterprise/business portals (e.g. `ibm-learning.udemy.com`, `*.udemy.com`).
 - **Zero External Dependencies**: Pure vanilla JavaScript with no tracking, external calls, or unsafe `eval`.
 
 ## Installation

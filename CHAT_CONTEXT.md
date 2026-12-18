@@ -20,6 +20,8 @@
 ## Key Technical Details
 1. **Tampermonkey Metadata**:
    - `@match https://www.udemy.com/course/*`
+   - `@match https://*.udemy.com/course/*` (Supports Udemy Business, e.g. `ibm-learning.udemy.com`)
+   - `@match https://udemy.com/course/*`
    - `@grant none` (no elevated privileges needed, strictly sandboxed in page context)
    - `@run-at document-idle`
 2. **DOM Selectors & Fallbacks**:
@@ -45,5 +47,6 @@
 
 ## Current Status
 - Project scaffolded at `/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control`.
+- Added wildcard `@match` support for Udemy Business / organization subdomains (`ibm-learning.udemy.com`).
 - Initial codebase tested for syntax validity.
-- Ready to push to GitHub remote repository.
+- Pushed to GitHub remote repository (`v1.1.0`).
