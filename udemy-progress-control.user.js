@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      3.3.0
-// @description  Automates complete Udemy course progression via native player Next / Up Next buttons with sidebar link indexing and zero-fail fallbacks.
+// @version      3.4.0
+// @description  Automates complete Udemy course progression with strict, non-ambiguous player button selectors, Up Next circular play clicking, and clean UI execution.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -206,15 +206,16 @@
      */
     function clickUpNextOverlayButton() {
         const upNextContainer = document.querySelector(
-            'div[class*="up-next"], div[data-purpose*="up-next"], [class*="up-next--container"], div[class*="end-screen"]'
+            'div[data-purpose="up-next"], div[class*="up-next--container"], div[class*="up-next-overlay"], div[class*="up-next"]'
         );
 
         if (upNextContainer) {
             const playBtn =
-                upNextContainer.querySelector('button:not([class*="cancel"]), button[data-purpose*="play"], button[aria-label*="next" i]') ||
-                upNextContainer.querySelector('button');
+                upNextContainer.querySelector('button[data-purpose="play-next-button"], button[data-purpose*="play"], button.ud-btn-primary') ||
+                Array.from(upNextContainer.querySelectorAll('button')).find((b) => !b.textContent?.toLowerCase().includes('cancel'));
+
             if (playBtn) {
-                log('Clicking "Up next" autoplay button...');
+                log('Clicking "Up next" circular autoplay button...');
                 playBtn.click();
                 return true;
             }
@@ -231,19 +232,18 @@
     }
 
     /**
-     * Clicks Udemy's native player "Go to next item" navigation button.
+     * Clicks Udemy's native player "Go to next item" navigation button with strict selectors.
      */
     function clickPlayerNextButton() {
-        const selectors = [
+        const exactSelectors = [
             'button[data-purpose="go-to-next-item"]',
             'button[data-purpose="next-lecture-button"]',
             'a[data-purpose="go-to-next-item"]',
-            'button[data-purpose*="next"]',
-            'button[aria-label*="next" i]',
-            'a[aria-label*="next" i]',
+            'button[data-purpose="next-item"]',
+            'button[data-purpose="user-activity-next-item"]',
         ];
 
-        for (const sel of selectors) {
+        for (const sel of exactSelectors) {
             const btn = document.querySelector(sel);
             if (btn && !btn.disabled) {
                 log(`Clicking player next button (${sel})...`);
@@ -435,26 +435,29 @@
     }
 
     /**
-     * Expands all collapsed section accordions across the sidebar / curriculum containers.
+     * Expands all collapsed section accordions STRICTLY within the curriculum sidebar.
      */
     async function expandAllSections() {
         updateStatus('📂 Expanding sections...');
         ensureCourseContentTabActive();
 
-        const containers = document.querySelectorAll(
-            '#ct-sidebar-scroll-container, [data-purpose*="curriculum"], [class*="curriculum"], aside, section[data-purpose="sidebar"], [class*="sidebar"]'
-        );
+        const sidebarContainer = document.querySelector('#ct-sidebar-scroll-container, div[data-purpose="curriculum-section-container"]');
+        if (!sidebarContainer) return;
 
+        const sectionButtons = Array.from(sidebarContainer.querySelectorAll('button[aria-expanded="false"]'));
         let count = 0;
-        containers.forEach((container) => {
-            const btns = container.querySelectorAll('button[aria-expanded="false"]');
-            btns.forEach((btn) => {
-                if (!btn.getAttribute('role')?.includes('tab') && !btn.id?.includes('tab')) {
-                    btn.click();
-                    count++;
-                }
-            });
-        });
+        for (const btn of sectionButtons) {
+            const isSectionTitle =
+                btn.id?.includes('accordion-panel-title') ||
+                btn.getAttribute('data-purpose')?.includes('section') ||
+                btn.querySelector('[data-purpose*="section-title"], [class*="section-title"]');
+
+            if (isSectionTitle) {
+                btn.click();
+                count++;
+                await sleep(60);
+            }
+        }
 
         log(`Expanded ${count} collapsed sections.`);
         await sleep(300);
@@ -469,7 +472,7 @@
 
         const candidates = Array.from(
             document.querySelectorAll(
-                'a[href*="/lecture/"], a[href*="/learn/"], [data-purpose="item-title"] a, [data-purpose*="curriculum-item"] a, a[data-purpose*="item"]'
+                '#ct-sidebar-scroll-container a[href*="/lecture/"], [data-purpose="curriculum-section-container"] a[href*="/lecture/"], a[data-purpose="item-title"], a[data-purpose*="curriculum-item"]'
             )
         );
 
@@ -483,7 +486,7 @@
                 const id = match[1];
                 if (!seenIds.has(id)) {
                     seenIds.add(id);
-                    uniqueLinks.push({ id, href, text: link.textContent?.trim() || `Lecture ${id}`, element: link });
+                    uniqueLinks.push({ id, href: link.href, text: link.textContent?.trim() || `Lecture ${id}`, element: link });
                 }
             }
         }
@@ -542,7 +545,6 @@
         try {
             let step = 1;
             const maxSteps = 500;
-            const initialId = getCurrentLectureId();
 
             while (isAutoRunning && step <= maxSteps) {
                 const currentId = getCurrentLectureId() || `Step ${step}`;
@@ -619,7 +621,7 @@
             log(`Section ${sectionIndex} has ${uniqueSectionLectures.length} lectures.`);
 
             if (uniqueSectionLectures.length === 0) {
-                // If section links are not in this panel, fall back to native player auto-advance for 10 steps
+                // If section links are not in this panel, fall back to native player auto-advance for 15 steps
                 log('No links in panel, using native player auto-advance for section...');
                 for (let k = 0; k < 15; k++) {
                     if (!isAutoRunning) break;
@@ -766,7 +768,7 @@
             subtree: true,
         });
 
-        log('v3.3.0 Engine ready.');
+        log('v3.4.0 Engine ready.');
     }
 
     if (document.readyState === 'loading') {
