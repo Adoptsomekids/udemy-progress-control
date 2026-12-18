@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      3.1.0
-// @description  Automates Udemy course completion with high-performance throttled DOM monitoring, instant video seeking, and zero CPU lag.
+// @version      3.2.0
+// @description  Automates complete Udemy course & section progression by seeking videos, expanding all sections unconditionally, and auto-navigating.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -19,9 +19,9 @@
     const CONFIG = {
         videoSeekMarginSec: 1.0,   // Seek to (duration - 1.0s) to trigger completion
         videoPlaybackSpeed: 2.0,   // Play at 2x for the final moment
-        waitAfterSeekMs: 1500,     // Wait for video playback to reach end & trigger "Up next"
-        pageLoadTimeoutMs: 8000,   // Max time to wait for a lecture video to load
-        pollIntervalMs: 250,
+        waitAfterSeekMs: 1200,     // Wait for video playback to reach end & trigger "Up next"
+        pageLoadTimeoutMs: 7000,   // Max time to wait for a lecture video to load
+        pollIntervalMs: 200,
         btnClassPrefix: 'upc-btn',
     };
 
@@ -122,7 +122,7 @@
                 color: #4ade80;
                 padding: 6px 8px;
                 border-radius: 4px;
-                max-height: 80px;
+                max-height: 85px;
                 overflow-y: auto;
                 white-space: pre-wrap;
                 margin-top: 6px;
@@ -146,10 +146,9 @@
     }
 
     /**
-     * Ultra-fast targeted dismiss for rating modals and banners without scanning whole DOM.
+     * Ultra-fast targeted dismiss for rating modals and banners.
      */
     function dismissModalsAndBanners() {
-        // Fast exit: check if any modal or banner exists in DOM first
         const activeDialog = document.querySelector('div[class*="modal"], div[class*="banner"], div[data-purpose*="modal"], [data-purpose*="banner"]');
         if (!activeDialog) return false;
 
@@ -323,18 +322,27 @@
     }
 
     /**
-     * Fast-forwards the current lecture video to the end to trigger native completion and Up Next overlay.
+     * Fast-forwards the current lecture video to the end to trigger native completion.
      */
     async function completeCurrentLecture() {
         dismissModalsAndBanners();
         updateStatus('⚡ Seeking video...');
 
-        const media = await waitForMediaReady(4500);
+        const media = await waitForMediaReady(4000);
 
         if (media && media.type === 'video' && media.element.duration > 0) {
             const video = media.element;
+
+            // If already at or near the end, finish immediately
+            if (video.ended || video.currentTime >= video.duration - CONFIG.videoSeekMarginSec) {
+                log(`Video already at end (${video.currentTime.toFixed(1)}s / ${video.duration.toFixed(1)}s).`);
+                await sleep(300);
+                updateStatus('✓ Video completed!');
+                return true;
+            }
+
             const targetTime = Math.max(0, video.duration - CONFIG.videoSeekMarginSec);
-            log(`Fast-forwarding video to ${targetTime.toFixed(1)}s / ${video.duration.toFixed(1)}s`);
+            log(`Fast-forwarding to ${targetTime.toFixed(1)}s / ${video.duration.toFixed(1)}s`);
 
             video.currentTime = targetTime;
             video.playbackRate = CONFIG.videoPlaybackSpeed;
@@ -360,7 +368,7 @@
                 waited += 150;
             }
 
-            await sleep(400);
+            await sleep(300);
             dismissModalsAndBanners();
             updateStatus('✓ Video completed!');
             return true;
@@ -371,7 +379,7 @@
         if (markCompleteBtn) {
             log('Clicking mark-as-complete button for article/quiz');
             markCompleteBtn.click();
-            await sleep(800);
+            await sleep(600);
             updateStatus('✓ Item completed!');
             return true;
         }
@@ -403,10 +411,43 @@
     }
 
     /**
+     * Expands all collapsed section accordions STRICTLY within the curriculum sidebar.
+     */
+    async function expandAllSections() {
+        updateStatus('📂 Expanding sections...');
+        ensureCourseContentTabActive();
+
+        const sidebarContainer = document.querySelector('#ct-sidebar-scroll-container, div[data-purpose="curriculum-section-container"], section[data-purpose="sidebar"]');
+        if (!sidebarContainer) return;
+
+        // In sidebarContainer, all aria-expanded="false" buttons are section accordions
+        const sectionButtons = Array.from(sidebarContainer.querySelectorAll('button[aria-expanded="false"]'));
+        log(`Expanding ${sectionButtons.length} collapsed sections...`);
+
+        for (const btn of sectionButtons) {
+            btn.click();
+            await sleep(60);
+        }
+        await sleep(300);
+    }
+
+    /**
+     * Finds a lecture link element in the DOM, expanding sections if not currently mounted.
+     */
+    async function findLectureElement(lectureId) {
+        let linkEl = document.querySelector(`a[href*="/lecture/${lectureId}"]`);
+        if (!linkEl) {
+            await expandAllSections();
+            linkEl = document.querySelector(`a[href*="/lecture/${lectureId}"]`);
+        }
+        return linkEl;
+    }
+
+    /**
      * Navigates to a target lecture with SPA event trigger and fallback to hard location change.
      */
     async function navigateToLecture(targetItem, timeoutMs = 3500) {
-        const linkEl = document.querySelector(`a[href*="/lecture/${targetItem.id}"]`);
+        const linkEl = await findLectureElement(targetItem.id);
         triggerLectureClick(linkEl, targetItem.href);
 
         const start = Date.now();
@@ -424,36 +465,11 @@
     }
 
     /**
-     * Expands all collapsed section accordions STRICTLY within the curriculum sidebar.
-     */
-    async function expandAllSections() {
-        updateStatus('📂 Expanding sections...');
-        ensureCourseContentTabActive();
-
-        const sidebarContainer = document.querySelector('#ct-sidebar-scroll-container, div[data-purpose="curriculum-section-container"], section[data-purpose="sidebar"]');
-        if (!sidebarContainer) return;
-
-        const sectionButtons = Array.from(sidebarContainer.querySelectorAll('button[aria-expanded="false"]'));
-
-        for (const btn of sectionButtons) {
-            const isSectionHeader =
-                btn.getAttribute('data-purpose')?.includes('section-title') ||
-                btn.querySelector('[data-purpose*="section-title"], [class*="section-title"]') ||
-                btn.id?.includes('accordion-panel-title');
-
-            if (isSectionHeader) {
-                btn.click();
-                await sleep(80);
-            }
-        }
-        await sleep(350);
-    }
-
-    /**
      * Extracts all lecture links STRICTLY from the curriculum sidebar.
      */
-    function getAllCourseLectureLinks() {
+    async function getAllCourseLectureLinks() {
         ensureCourseContentTabActive();
+        await expandAllSections();
 
         const sidebarContainer = document.querySelector('#ct-sidebar-scroll-container, div[data-purpose="curriculum-section-container"], section[data-purpose="sidebar"]');
         if (!sidebarContainer) return [];
@@ -480,18 +496,14 @@
      * State machine engine that processes lectures sequentially across the entire course.
      */
     async function autoCompleteEntireCourse() {
-        sessionStorage.setItem('upc_auto_running', 'course');
         setRunningState(true, '🚀 Starting course auto-complete...');
         log('--- Course Auto-Complete Started ---');
 
         try {
-            await expandAllSections();
-
-            const lectures = getAllCourseLectureLinks();
+            const lectures = await getAllCourseLectureLinks();
             log(`Found ${lectures.length} total lectures in curriculum.`);
 
             if (lectures.length === 0) {
-                sessionStorage.removeItem('upc_auto_running');
                 setRunningState(false, '⚠️ No lectures found in sidebar');
                 return;
             }
@@ -511,14 +523,14 @@
                 if (getCurrentLectureId() !== item.id) {
                     log(`Switching lecture to ID ${item.id}...`);
                     await navigateToLecture(item);
-                    await sleep(1500);
+                    await sleep(1200);
                 }
 
-                if (!isAutoRunning && sessionStorage.getItem('upc_auto_running') !== 'course') break;
+                if (!isAutoRunning) break;
 
                 // 2. Complete current lecture video / item
                 await completeCurrentLecture();
-                await sleep(500);
+                await sleep(400);
                 dismissModalsAndBanners();
 
                 // 3. Advance to the next item
@@ -529,15 +541,15 @@
                     const clickedUpNext = clickUpNextOverlayButton();
                     if (clickedUpNext) {
                         log('Clicked "Up next" autoplay overlay.');
-                        await sleep(2000);
+                        await sleep(1800);
                     } else {
                         log(`Navigating to lecture ${nextItem.id}...`);
                         await navigateToLecture(nextItem);
-                        await sleep(1500);
+                        await sleep(1200);
                     }
                     index++;
                 } else {
-                    log('Course complete reached!');
+                    log('🎉 All lectures in course completed!');
                     break;
                 }
             }
@@ -545,7 +557,6 @@
             log(`Error during course auto-complete: ${err.message}`);
             console.error('[Udemy Progress Control] Error:', err);
         } finally {
-            sessionStorage.removeItem('upc_auto_running');
             const finishedMsg = isAutoRunning ? '✓ Course Finished!' : '⏹ Stopped';
             setRunningState(false, finishedMsg);
             setTimeout(() => updateStatus(''), 3500);
@@ -556,7 +567,6 @@
      * State machine engine that processes lectures within a specific section.
      */
     async function autoPlaySection(sectionHeaderBtn, sectionIndex = 1) {
-        sessionStorage.setItem('upc_auto_running', `section_${sectionIndex}`);
         setRunningState(true, `Starting Section ${sectionIndex}...`);
         log(`--- Section ${sectionIndex} Auto-Play Started ---`);
 
@@ -584,13 +594,12 @@
             log(`Section ${sectionIndex} has ${uniqueSectionLectures.length} lectures.`);
 
             if (uniqueSectionLectures.length === 0) {
-                sessionStorage.removeItem('upc_auto_running');
                 setRunningState(false, '⚠️ No lectures found in section');
                 return;
             }
 
             for (let i = 0; i < uniqueSectionLectures.length; i++) {
-                if (!isAutoRunning && !sessionStorage.getItem('upc_auto_running')?.startsWith('section_')) break;
+                if (!isAutoRunning) break;
 
                 const item = uniqueSectionLectures[i];
                 log(`Sec ${sectionIndex} [${i + 1}/${uniqueSectionLectures.length}] ${item.text}`);
@@ -598,30 +607,29 @@
 
                 if (getCurrentLectureId() !== item.id) {
                     await navigateToLecture(item);
-                    await sleep(1500);
+                    await sleep(1200);
                 }
 
-                if (!isAutoRunning && !sessionStorage.getItem('upc_auto_running')?.startsWith('section_')) break;
+                if (!isAutoRunning) break;
 
                 await completeCurrentLecture();
-                await sleep(500);
+                await sleep(400);
                 dismissModalsAndBanners();
 
                 const nextItem = i + 1 < uniqueSectionLectures.length ? uniqueSectionLectures[i + 1] : null;
                 if (nextItem && isAutoRunning) {
                     const clickedUpNext = clickUpNextOverlayButton();
                     if (clickedUpNext) {
-                        await sleep(2000);
+                        await sleep(1800);
                     } else {
                         await navigateToLecture(nextItem);
-                        await sleep(1500);
+                        await sleep(1200);
                     }
                 }
             }
         } catch (err) {
             log(`Error during section auto-play: ${err.message}`);
         } finally {
-            sessionStorage.removeItem('upc_auto_running');
             const finishedMsg = isAutoRunning ? '✓ Section Finished!' : '⏹ Stopped';
             setRunningState(false, finishedMsg);
             setTimeout(() => updateStatus(''), 3000);
@@ -652,7 +660,6 @@
             });
 
             const stopBtn = createButton('⏹ Stop', 'upc-btn-stop', () => {
-                sessionStorage.removeItem('upc_auto_running');
                 setRunningState(false, '⏹ Stopping...');
             });
             stopBtn.style.display = isAutoRunning ? 'inline-flex' : 'none';
@@ -718,10 +725,8 @@
         injectStyles();
         attachControls();
 
-        // Lightweight check for dialogs only when needed
         setInterval(dismissModalsAndBanners, 3000);
 
-        // Targeted observer with debounce
         const observer = new MutationObserver(() => {
             scheduleAttachControls();
         });
@@ -732,7 +737,7 @@
             subtree: true,
         });
 
-        log('v3.1.0 Optimized Engine initialized.');
+        log('v3.2.0 Engine ready.');
     }
 
     if (document.readyState === 'loading') {

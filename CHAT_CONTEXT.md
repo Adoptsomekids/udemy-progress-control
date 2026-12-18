@@ -29,19 +29,15 @@
    - Section containers: `div[data-purpose^="section-panel-"]`, `div[data-purpose="section-panel"]`, `div[class*="section--section-panel"]`
    - Section accordion toggle buttons: `button[aria-expanded]`, `button[data-purpose*="section-title"]`
    - Lesson checkboxes: `input[type="checkbox"]` inside section elements
-3. **Video Fast-Forward & Completion Engine (v3.1.0)**:
-   - Zero-lag Performance Optimization: debounced MutationObserver (`scheduleAttachControls`, 300ms) with targeted sidebar root scoping, and instant early-exit dialog checks to eliminate 100% CPU lockups.
+3. **Video Fast-Forward & Completion Engine (v3.2.0)**:
+   - Guaranteed All-Section Expansion: queries all `button[aria-expanded="false"]` inside the sidebar scroll container without restrictive text filters, ensuring all course lectures across all sections are discovered and indexed.
+   - Dynamic On-Demand Lecture Discovery (`findLectureElement`): automatically expands missing sections on the fly if a target lecture link is not currently rendered in the DOM.
+   - Fast-path for already completed videos (`completeCurrentLecture`): skips redundant seek delays if the video is already at the end and immediately advances to the next lecture.
+   - Zero-lag Performance Optimization: debounced MutationObserver (`scheduleAttachControls`, 300ms) with targeted sidebar root scoping.
    - State-Machine Progression Loop: explicit verification of current lecture ID, media readiness (`waitForMediaReady`), video seeking, "Up next" overlay click, and next lecture navigation.
    - Real-Time Sniffer HUD (`#upc-hud-logs`): in-page terminal box showing live event logs, lecture IDs, durations, seek operations, and navigation events in real time.
-   - Seamless "Up next" Autoplay Button Clicker (`clickUpNextOverlayButton`): intercepts the circular countdown play overlay at the end of every video and clicks it instantly to transition immediately to the next video without waiting.
-   - Multi-phase lecture navigation fallback (`navigateToLecture`): checks Up Next overlay $\rightarrow$ player bottom bar $\rightarrow$ sidebar link/URL redirection.
-   - Auto-resume via `sessionStorage` (`upc_auto_running`) to survive and continue across any page navigations or refreshes.
-   - Scopes section expansion strictly within `#ct-sidebar-scroll-container` / curriculum container.
-   - Automatically re-activates "Course content" tab if active tab drifts.
-   - Targets HTML5 `<video>` element on the page, jumps `video.currentTime` to `(video.duration - 1.0s)`, and plays at 2x speed for the final second.
-   - Triggers Udemy's native completion event and backend analytics beacon naturally, bypassing checkbox restrictions.
+   - Seamless "Up next" Autoplay Button Clicker (`clickUpNextOverlayButton`): intercepts the circular countdown play overlay at the end of every video and clicks it instantly.
    - Auto-dismisses course review/rating popups AND "Check your skills" assessment banners (`dismissModalsAndBanners`).
-   - Advances sequentially across the course from current lecture to the end using URL ID indexing and direct SPA navigation.
    - Strict single-mount enforcement eliminates duplicate buttons.
    - Includes real-time status feedback (`[5/42] Intro to LLMs...`) and an instant red `⏹ Stop` cancel button.
 4. **SPA & React Re-render Handling**:
@@ -61,5 +57,5 @@
 ## Current Status
 - Project scaffolded at `/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control`.
 - Added wildcard `@match` support for Udemy Business / organization subdomains (`ibm-learning.udemy.com`).
-- Version 3.1.0: Optimized CPU usage with debounced MutationObserver (300ms), scoped sidebar node observing, and fast-exit modal querying.
-- Pushed to GitHub remote repository (`v3.1.0`).
+- Version 3.2.0: Unconditional section expansion, on-demand lecture discovery (`findLectureElement`), and fast-exit for already completed videos.
+- Pushed to GitHub remote repository (`v3.2.0`).
