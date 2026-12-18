@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      2.2.0
-// @description  Automates complete Udemy course & section progression by expanding curriculum, seeking videos, and auto-dismissing rating modals.
+// @version      2.3.0
+// @description  Automates complete Udemy course & section progression by seeking videos, with scoped sidebar section expansion and banner/modal auto-dismiss.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -105,26 +105,39 @@
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
     /**
-     * Automatically dismisses rating / review popups like "How would you rate your experience?".
+     * Automatically dismisses rating modals and "Check your skills" assessment prompts.
      */
-    function dismissRatingModal() {
+    function dismissModalsAndBanners() {
         const buttons = Array.from(document.querySelectorAll('button, a'));
         for (const btn of buttons) {
             const text = btn.textContent?.trim().toLowerCase() || '';
+
+            // Rating popup: Ask me later / at the end
             if (
                 text.includes('ask me later') ||
                 text.includes('ask me at the end') ||
                 text.includes('pregúntame más tarde') ||
                 text.includes('pregúntame al final')
             ) {
-                console.log('[Udemy Progress Control] Auto-dismissing rating prompt modal...');
+                console.log('[Udemy Progress Control] Auto-dismissing rating prompt...');
                 btn.click();
                 return true;
             }
+
+            // Skills assessment banner: Dismiss button
+            if (text === 'dismiss' || text === 'descartar') {
+                const parentBanner = btn.closest('[class*="banner"], [class*="alert"], [class*="notification"], [data-purpose*="banner"]');
+                if (parentBanner || btn.getAttribute('data-purpose')?.includes('dismiss')) {
+                    console.log('[Udemy Progress Control] Auto-dismissing skills banner...');
+                    btn.click();
+                    return true;
+                }
+            }
         }
 
+        // Close icon buttons on modal/banners
         const modalClose = document.querySelector(
-            'div[class*="modal"] button[data-purpose*="cancel"], div[class*="modal"] button[aria-label*="close" i], button[data-purpose="dont-ask-again"]'
+            'div[class*="modal"] button[data-purpose*="cancel"], div[class*="modal"] button[aria-label*="close" i], button[data-purpose="dont-ask-again"], div[class*="banner"] button[aria-label*="close" i]'
         );
         if (modalClose) {
             modalClose.click();
@@ -132,6 +145,19 @@
         }
 
         return false;
+    }
+
+    /**
+     * Ensures the sidebar is switched to the "Course content" tab if other tabs (Notes/Transcript) were opened.
+     */
+    function ensureCourseContentTabActive() {
+        const courseContentTab = document.querySelector(
+            'button[id*="tabs--"][data-purpose*="course-content"], button[data-purpose*="course-content"], button[data-purpose="tab-curriculum"], [role="tab"][data-purpose*="course-content"]'
+        );
+        if (courseContentTab && courseContentTab.getAttribute('aria-selected') === 'false') {
+            console.log('[Udemy Progress Control] Switching back to Course content tab...');
+            courseContentTab.click();
+        }
     }
 
     /**
@@ -194,7 +220,7 @@
         return new Promise((resolve) => {
             const start = Date.now();
             const interval = setInterval(() => {
-                dismissRatingModal();
+                dismissModalsAndBanners();
 
                 const video = getVideoElement();
                 if (video && video.duration && !isNaN(video.duration) && video.duration > 0) {
@@ -223,7 +249,7 @@
      * Fast-forwards the current lecture video to the end to trigger native completion.
      */
     async function completeCurrentLecture() {
-        dismissRatingModal();
+        dismissModalsAndBanners();
         updateStatus('⚡ Seeking video...');
 
         const video = await waitForVideoReady(4500);
@@ -247,7 +273,7 @@
             }
 
             await sleep(CONFIG.waitAfterSeekMs);
-            dismissRatingModal();
+            dismissModalsAndBanners();
             updateStatus('✓ Video completed!');
             return true;
         }
@@ -276,23 +302,44 @@
     }
 
     /**
-     * Expands all collapsed sections in the curriculum sidebar.
+     * Expands all collapsed section accordions STRICTLY within the curriculum sidebar.
      */
     async function expandAllSections() {
         updateStatus('📂 Expanding sections...');
-        const collapsedButtons = Array.from(document.querySelectorAll('button[aria-expanded="false"]'));
-        for (const btn of collapsedButtons) {
-            btn.click();
-            await sleep(80);
+        ensureCourseContentTabActive();
+
+        const sidebarContainer = document.querySelector('#ct-sidebar-scroll-container, div[data-purpose="curriculum-section-container"], section[data-purpose="sidebar"]');
+        if (!sidebarContainer) return;
+
+        const sectionButtons = Array.from(
+            sidebarContainer.querySelectorAll('button[aria-expanded="false"]')
+        );
+
+        for (const btn of sectionButtons) {
+            // Strictly check that this is a section accordion header, NOT a menu / player / settings button
+            const isSectionHeader =
+                btn.getAttribute('data-purpose')?.includes('section-title') ||
+                btn.querySelector('[data-purpose*="section-title"], [class*="section-title"]') ||
+                btn.id?.includes('accordion-panel-title');
+
+            if (isSectionHeader) {
+                btn.click();
+                await sleep(80);
+            }
         }
-        await sleep(400);
+        await sleep(350);
     }
 
     /**
-     * Extracts all lecture links from the curriculum sidebar.
+     * Extracts all lecture links STRICTLY from the curriculum sidebar.
      */
     function getAllCourseLectureLinks() {
-        const links = Array.from(document.querySelectorAll('a[href*="/learn/lecture/"], a[href*="/lecture/"]'));
+        ensureCourseContentTabActive();
+
+        const sidebarContainer = document.querySelector('#ct-sidebar-scroll-container, div[data-purpose="curriculum-section-container"], section[data-purpose="sidebar"]');
+        if (!sidebarContainer) return [];
+
+        const links = Array.from(sidebarContainer.querySelectorAll('a[href*="/learn/lecture/"], a[href*="/lecture/"]'));
         const uniqueLinks = [];
         const seenIds = new Set();
 
@@ -317,7 +364,7 @@
         setRunningState(true, '🚀 Starting course auto-complete...');
 
         try {
-            // 1. Expand all sections so every lecture is visible in DOM
+            // 1. Expand only sidebar sections
             await expandAllSections();
 
             // 2. Collect all lecture entries
@@ -347,7 +394,6 @@
                 // Check if we are already on this lecture
                 const onCurrentPage = window.location.pathname.includes(`/lecture/${item.id}`);
                 if (!onCurrentPage) {
-                    // Find and click the link in sidebar
                     const linkEl = document.querySelector(`a[href*="/lecture/${item.id}"]`);
                     if (linkEl) {
                         linkEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -363,7 +409,7 @@
                 // Complete video / item
                 await completeCurrentLecture();
                 await sleep(800);
-                dismissRatingModal();
+                dismissModalsAndBanners();
             }
         } catch (err) {
             console.error('[Udemy Progress Control] Error during course auto-complete:', err);
@@ -381,6 +427,8 @@
         setRunningState(true, `Starting Section ${sectionIndex}...`);
 
         try {
+            ensureCourseContentTabActive();
+
             // Expand section if collapsed
             if (sectionHeaderBtn.getAttribute('aria-expanded') === 'false') {
                 sectionHeaderBtn.click();
@@ -402,6 +450,11 @@
 
             console.log(`[Udemy Progress Control] Section ${sectionIndex} has ${uniqueSectionLectures.length} lectures.`);
 
+            if (uniqueSectionLectures.length === 0) {
+                setRunningState(false, '⚠️ No lectures found in section');
+                return;
+            }
+
             for (let i = 0; i < uniqueSectionLectures.length; i++) {
                 if (!isAutoRunning) break;
 
@@ -410,7 +463,7 @@
 
                 const onCurrentPage = window.location.pathname.includes(`/lecture/${item.id}`);
                 if (!onCurrentPage) {
-                    const linkEl = sectionPanel.querySelector(`a[href*="/lecture/${item.id}"]`);
+                    const linkEl = sectionPanel.querySelector(`a[href*="/lecture/${item.id}"]`) || document.querySelector(`a[href*="/lecture/${item.id}"]`);
                     if (linkEl) {
                         linkEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                         linkEl.click();
@@ -424,7 +477,7 @@
 
                 await completeCurrentLecture();
                 await sleep(800);
-                dismissRatingModal();
+                dismissModalsAndBanners();
             }
         } catch (err) {
             console.error('[Udemy Progress Control] Error during section auto-play:', err);
@@ -436,15 +489,15 @@
     }
 
     /**
-     * Mounts custom action buttons to the course sidebar and individual sections with zero duplicates.
+     * Mounts custom action buttons strictly inside the curriculum sidebar.
      */
     function attachControls() {
-        dismissRatingModal();
+        dismissModalsAndBanners();
 
         const sidebar = document.querySelector('section[data-purpose="sidebar"], div[data-purpose="curriculum-section-container"]');
         if (!sidebar) return;
 
-        // 1. Course-level buttons (Strict Single Mount via ID)
+        // 1. Course-level buttons (Strict Single Mount via ID inside sidebar)
         if (!document.getElementById('upc-course-controls-bar')) {
             const courseGroup = document.createElement('div');
             courseGroup.id = 'upc-course-controls-bar';
@@ -477,9 +530,10 @@
             mountParent.insertBefore(courseGroup, mountParent.firstChild);
         }
 
-        // 2. Section-level buttons (Target explicit section headers only)
+        // 2. Section-level buttons (Strictly attached to sidebar section title buttons)
+        const sidebarContainer = document.querySelector('#ct-sidebar-scroll-container, div[data-purpose="curriculum-section-container"], section[data-purpose="sidebar"]') || document;
         const sectionHeaders = Array.from(
-            document.querySelectorAll('button[data-purpose*="section-title"], button[aria-expanded][id^="accordion-panel-title-"]')
+            sidebarContainer.querySelectorAll('button[data-purpose*="section-title"], button[aria-expanded][id^="accordion-panel-title-"]')
         );
 
         sectionHeaders.forEach((headerBtn, idx) => {
@@ -512,8 +566,8 @@
         injectStyles();
         attachControls();
 
-        // Continuous lightweight watcher for rating modal auto-dismissal
-        setInterval(dismissRatingModal, 1500);
+        // Continuous lightweight watcher for rating modal & skills banner auto-dismissal
+        setInterval(dismissModalsAndBanners, 1500);
 
         const observer = new MutationObserver(() => {
             attachControls();
@@ -524,7 +578,7 @@
             subtree: true,
         });
 
-        console.log('[Udemy Progress Control] v2.2.0 Engine initialized.');
+        console.log('[Udemy Progress Control] v2.3.0 Engine initialized.');
     }
 
     if (document.readyState === 'loading') {

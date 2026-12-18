@@ -29,11 +29,12 @@
    - Section containers: `div[data-purpose^="section-panel-"]`, `div[data-purpose="section-panel"]`, `div[class*="section--section-panel"]`
    - Section accordion toggle buttons: `button[aria-expanded]`, `button[data-purpose*="section-title"]`
    - Lesson checkboxes: `input[type="checkbox"]` inside section elements
-3. **Video Fast-Forward & Completion Engine (v2.2.0)**:
-   - Expands all curriculum sections automatically on start to guarantee full DOM lecture discovery.
+3. **Video Fast-Forward & Completion Engine (v2.3.0)**:
+   - Scopes section expansion strictly within `#ct-sidebar-scroll-container` / curriculum container, preventing accidental clicks on bottom tabs (Notes, Transcript, Q&A) or player menus.
+   - Automatically re-activates "Course content" tab if active tab drifts.
    - Targets HTML5 `<video>` element on the page, jumps `video.currentTime` to `(video.duration - 1.2s)`, and plays at 2x speed for the final second.
    - Triggers Udemy's native completion event and backend analytics beacon naturally, bypassing checkbox restrictions.
-   - Auto-dismisses course review/rating popup prompts (`dismissRatingModal`) automatically ("Ask me later" / "Ask me at the end of the course").
+   - Auto-dismisses course review/rating popups AND "Check your skills" assessment banners (`dismissModalsAndBanners`).
    - Advances sequentially across the course from current lecture to the end using URL ID indexing and direct SPA navigation.
    - Strict single-mount enforcement eliminates duplicate buttons.
    - Includes real-time status feedback (`[5/42] Intro to LLMs...`) and an instant red `⏹ Stop` cancel button.
@@ -54,5 +55,5 @@
 ## Current Status
 - Project scaffolded at `/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control`.
 - Added wildcard `@match` support for Udemy Business / organization subdomains (`ibm-learning.udemy.com`).
-- Version 2.2.0: Added `expandAllSections()` and direct lecture ID URL indexing for reliable full-course and section auto-progression.
-- Pushed to GitHub remote repository (`v2.2.0`).
+- Version 2.3.0: Fixed global selector click pollution (restricted section expansion strictly to curriculum sidebar), added "Check your skills" banner auto-dismiss, and ensured Course Content tab persistence.
+- Pushed to GitHub remote repository (`v2.3.0`).
