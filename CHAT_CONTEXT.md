@@ -29,8 +29,10 @@
    - Section containers: `div[data-purpose^="section-panel-"]`, `div[data-purpose="section-panel"]`, `div[class*="section--section-panel"]`
    - Section accordion toggle buttons: `button[aria-expanded]`, `button[data-purpose*="section-title"]`
    - Lesson checkboxes: `input[type="checkbox"]` inside section elements
-3. **Throttled Batch Clicks**:
-   - 75ms delay between checkbox clicks prevents rate limits and ensures Udemy's React state and backend API sync reliably.
+3. **Throttled Batch Clicks & React 18 Event Dispatch**:
+   - 220ms delay between checkbox clicks gives Udemy's backend progress API and React state time to complete in-flight sync requests.
+   - Accordion expansion check fixed using `aria-expanded` and layout height verification to ensure collapsed sections are properly expanded and rendered before searching for lecture checkboxes.
+   - Dispatches full pointer/mouse/click/change events on inputs/labels to ensure React 18 synthetic event system catches the state change.
 4. **SPA & React Re-render Handling**:
    - `MutationObserver` watches DOM changes to dynamically inject control buttons when the sidebar loads or updates during route changes.
 5. **UI & UX**:
@@ -48,5 +50,5 @@
 ## Current Status
 - Project scaffolded at `/Users/emilio-ibm/Documents/MOD/BOB/Adopt/udemy-progress-control`.
 - Added wildcard `@match` support for Udemy Business / organization subdomains (`ibm-learning.udemy.com`).
-- Initial codebase tested for syntax validity.
-- Pushed to GitHub remote repository (`v1.1.0`).
+- Version 1.2.0: Fixed React 18 synthetic event dispatch, section expansion detection (`aria-expanded`), and increased API throttling delay (220ms per lecture + 300ms accordion expansion).
+- Pushed to GitHub remote repository (`v1.2.0`).

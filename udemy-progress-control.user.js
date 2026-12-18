@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      1.1.0
-// @description  Automatically check or uncheck completed lessons across sections or entire Udemy courses (supports Udemy Business/organization portals).
+// @version      1.2.0
+// @description  Automatically check or uncheck completed lessons across sections or entire Udemy courses with robust React event dispatch and API pacing.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
 // @match        https://*.udemy.com/course/*
@@ -17,7 +17,8 @@
     'use strict';
 
     const CONFIG = {
-        actionDelayMs: 75,       // Stagger delay between checkbox clicks to prevent API dropped requests
+        actionDelayMs: 220,      // Stagger delay between checkbox clicks for Udemy backend API sync
+        expandWaitMs: 300,       // Delay after expanding section for accordion animations & React render
         pollIntervalMs: 250,     // Polling interval when waiting for DOM elements
         maxWaitTimeoutMs: 10000, // Max wait time for element availability
         btnClassPrefix: 'upc-btn',
@@ -147,35 +148,98 @@
     }
 
     /**
-     * Expands or collapses a course section accordion.
+     * Checks if a section accordion is currently expanded.
+     */
+    function isSectionExpanded(sectionEl) {
+        const toggleBtn = sectionEl.querySelector('button[aria-expanded]');
+        if (toggleBtn) {
+            return toggleBtn.getAttribute('aria-expanded') === 'true';
+        }
+        const list = sectionEl.querySelector('ul, [role="region"], div[data-purpose*="item"]');
+        return Boolean(list && list.offsetHeight > 0);
+    }
+
+    /**
+     * Expands or collapses a course section accordion with wait for transition.
      */
     async function toggleSectionCollapse(sectionEl, targetExpanded) {
         const toggleBtn = sectionEl.querySelector('button[aria-expanded], button[data-purpose*="section-title"], button[type="button"]');
         if (!toggleBtn) return;
 
-        const isCurrentlyExpanded = toggleBtn.getAttribute('aria-expanded') === 'true' ||
-            sectionEl.querySelector('ul.ud-unstyled-list, div[data-purpose*="item"]') !== null;
-
-        if (isCurrentlyExpanded !== targetExpanded) {
+        const currentlyExpanded = isSectionExpanded(sectionEl);
+        if (currentlyExpanded !== targetExpanded) {
             toggleBtn.click();
+            await sleep(CONFIG.expandWaitMs);
             if (targetExpanded) {
-                await waitForElement('ul, div[data-purpose*="item"], input[type="checkbox"]', sectionEl, 3000);
+                await waitForElement('input[type="checkbox"], label[data-purpose*="checkbox"], div[data-purpose*="item"]', sectionEl, 2000);
             }
-            await sleep(100);
         }
+    }
+
+    /**
+     * Checks if a checkbox/label element is considered checked in Udemy's DOM.
+     */
+    function isItemChecked(el) {
+        if (el.tagName.toLowerCase() === 'input') {
+            if (el.checked) return true;
+            if (el.getAttribute('aria-checked') === 'true') return true;
+            if (el.getAttribute('data-checked') === 'checked') return true;
+        }
+
+        const parent = el.closest('[data-checked], [aria-checked], [class*="checked"], label');
+        if (parent) {
+            if (parent.getAttribute('data-checked') === 'checked' || parent.getAttribute('data-checked') === 'true') return true;
+            if (parent.getAttribute('aria-checked') === 'true') return true;
+            if (parent.classList.contains('checked') || parent.classList.contains('ud-custom-checkbox-checked')) return true;
+        }
+
+        const nestedInput = el.querySelector('input[type="checkbox"]');
+        if (nestedInput && nestedInput.checked) return true;
+
+        return false;
+    }
+
+    /**
+     * Triggers reliable click and change events compatible with React 18 event delegation.
+     */
+    function triggerReactClick(element) {
+        const target = element.closest('label') || element;
+        target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+        target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        target.click();
+        target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+        target.dispatchEvent(new Event('change', { bubbles: true, cancelable: true }));
+    }
+
+    /**
+     * Finds all lesson checkbox elements inside a given section.
+     */
+    function getLessonCheckboxes(sectionEl) {
+        const inputs = Array.from(sectionEl.querySelectorAll('input[type="checkbox"]'));
+        if (inputs.length > 0) return inputs;
+
+        return Array.from(sectionEl.querySelectorAll('label[data-purpose*="checkbox"], span.ud-custom-checkbox, div[data-purpose*="item-checkbox"]'));
     }
 
     /**
      * Marks all lessons in a given section as completed (targetChecked = true) or uncompleted (false).
      */
-    async function processSection(sectionEl, targetChecked) {
+    async function processSection(sectionEl, targetChecked, onProgress) {
         await toggleSectionCollapse(sectionEl, true);
+        await sleep(100);
 
-        // Find all checkboxes inside section
-        const checkboxes = sectionEl.querySelectorAll('input[type="checkbox"]');
-        for (const checkbox of checkboxes) {
-            if (checkbox.checked !== targetChecked) {
-                checkbox.click();
+        const checkboxes = getLessonCheckboxes(sectionEl);
+        console.log(`[Udemy Progress Control] Section contains ${checkboxes.length} lectures.`);
+
+        for (let j = 0; j < checkboxes.length; j++) {
+            const item = checkboxes[j];
+            const currentlyChecked = isItemChecked(item);
+
+            if (currentlyChecked !== targetChecked) {
+                if (onProgress) {
+                    onProgress(j + 1, checkboxes.length);
+                }
+                triggerReactClick(item);
                 await sleep(CONFIG.actionDelayMs);
             }
         }
@@ -185,18 +249,24 @@
      * Applies progress action to all sections in the course.
      */
     async function processAllCourseSections(sections, targetChecked) {
-        setAllButtonsBusy(true, targetChecked ? 'Marking complete...' : 'Resetting...');
+        setAllButtonsBusy(true, targetChecked ? 'Starting complete...' : 'Starting reset...');
         try {
             for (let i = 0; i < sections.length; i++) {
                 const section = sections[i];
-                setAllButtonsBusy(true, `${targetChecked ? 'Completing' : 'Resetting'} section ${i + 1}/${sections.length}...`);
-                await processSection(section, targetChecked);
+                const sectionTitle = section.querySelector('h3, h4, button span, [class*="section-title"]')?.textContent?.trim() || `Section ${i + 1}`;
+
+                await processSection(section, targetChecked, (currentLesson, totalLessons) => {
+                    setAllButtonsBusy(
+                        true,
+                        `${targetChecked ? 'Completing' : 'Resetting'} ${i + 1}/${sections.length} (${currentLesson}/${totalLessons})...`
+                    );
+                });
             }
         } catch (err) {
             console.error('[Udemy Progress Control] Error processing course:', err);
         } finally {
-            setAllButtonsBusy(false, 'Done!');
-            setTimeout(() => setAllButtonsBusy(false, ''), 2000);
+            setAllButtonsBusy(false, '✓ Finished!');
+            setTimeout(() => setAllButtonsBusy(false, ''), 2500);
         }
     }
 
@@ -249,14 +319,20 @@
 
             const checkSecBtn = createButton('Check Section', true, async () => {
                 setAllButtonsBusy(true, 'Updating section...');
-                await processSection(section, true);
-                setAllButtonsBusy(false, '');
+                await processSection(section, true, (cur, total) => {
+                    setAllButtonsBusy(true, `Checking (${cur}/${total})...`);
+                });
+                setAllButtonsBusy(false, '✓ Done');
+                setTimeout(() => setAllButtonsBusy(false, ''), 2000);
             });
 
             const uncheckSecBtn = createButton('Uncheck Section', false, async () => {
                 setAllButtonsBusy(true, 'Updating section...');
-                await processSection(section, false);
-                setAllButtonsBusy(false, '');
+                await processSection(section, false, (cur, total) => {
+                    setAllButtonsBusy(true, `Unchecking (${cur}/${total})...`);
+                });
+                setAllButtonsBusy(false, '✓ Done');
+                setTimeout(() => setAllButtonsBusy(false, ''), 2000);
             });
 
             sectionGroup.appendChild(checkSecBtn);
