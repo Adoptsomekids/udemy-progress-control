@@ -25,14 +25,14 @@
 ├── package.json                    # Minimal package metadata & test scripts
 ├── README.md                       # Comprehensive user guide & installation instructions
 ├── CHAT_CONTEXT.md                 # Complete project context, architecture, and bugfix history
-└── udemy-progress-control.user.js   # Production Tampermonkey userscript (v4.0.0)
+└── udemy-progress-control.user.js   # Production Tampermonkey userscript (v5.0.0)
 ```
 
 ## Key Technical Specifications & Metadata
 1. **Tampermonkey Header**:
    - `@name Udemy Progress Control`
    - `@namespace https://github.com/Adoptsomekids/udemy-progress-control`
-   - `@version 4.0.0`
+   - `@version 5.0.0`
    - `@match https://www.udemy.com/course/*`
    - `@match https://*.udemy.com/course/*` (Supports all enterprise subdomains e.g. `ibm-learning.udemy.com`)
    - `@match https://udemy.com/course/*`
@@ -85,6 +85,10 @@
 ### v4.0.0: Deep Up Next Detection & SessionStorage Navigation Persistence
 - **State Recovery**: Saves `upc_auto_running` state to `sessionStorage` so that when route transitions or page reloads occur, the script automatically resumes execution after 1.8 seconds.
 - **Multi-Layer React Event Bubbling**: Dispatches `mouseover` $\rightarrow$ `mousedown` $\rightarrow$ `click` $\rightarrow$ `mouseup` across the link, its title element, and container to trigger React Router navigation smoothly.
+
+### v5.0.0: Continuous Video Watcher Engine (Zero Jitter & Scroll Free)
+- **Decoupled from Sidebar DOM**: Replaced all sidebar accordion expanding and DOM link scrolling with a continuous HTML5 video watcher loop.
+- **Direct Video Player Pipeline**: Directly fast-forwards the active `<video>` player, waits for completion, triggers the Up Next or Next Item buttons, and watches for video duration/ID changes to proceed seamlessly.
 
 ## Controls & Usage in Browser
 1. **`⚡ Complete Video`**: Seeks the currently active video to the final second and triggers completion.
