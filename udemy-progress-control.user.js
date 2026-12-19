@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      5.1.0
+// @version      5.2.0
 // @description  Automates complete Udemy course progression via continuous video fast-forwarding, instant Up Next triggering, and zero scroll jumping.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
@@ -195,87 +195,73 @@
     }
 
     /**
-     * Triggers the next lecture instantly by detecting and clicking any available Up Next or player Next button.
+     * Triggers the next lecture instantly by targeting only unambiguous Next/Up-Next buttons,
+     * strictly avoiding the player's play/pause replay button.
      */
     function clickAnyNextTrigger() {
-        // 1. Direct Up Next overlay play buttons (center circular button, countdown play icon, primary action)
-        const overlaySelectors = [
-            'button[data-purpose="play-next-button"]',
-            'button[data-purpose="play-button"]',
-            'button[data-purpose="up-next-play"]',
-            'button[data-purpose*="play-next"]',
-            'button[data-purpose*="up-next"]',
-            'a[data-purpose*="up-next"]',
-            'div[data-purpose*="up-next"] button:not([class*="cancel"])',
-            'div[class*="up-next"] button:not([class*="cancel"])',
-            'div[class*="end-screen"] button:not([class*="cancel"])',
-            'div[class*="autoplay"] button:not([class*="cancel"])',
-            'div[class*="overlay"] button[class*="play"]',
-            'div[class*="overlay"] button[data-purpose*="play"]',
-            'button[aria-label*="Play next" i]',
-            'button[aria-label*="Siguiente" i]',
-            'button[aria-label*="Next" i]',
-            'button[aria-label*="Reproducir" i]',
-        ];
-
-        for (const sel of overlaySelectors) {
-            const btn = document.querySelector(sel);
-            if (btn && !btn.disabled) {
-                const label = (btn.textContent || btn.getAttribute('aria-label') || '').toLowerCase();
-                if (!label.includes('cancel') && !label.includes('cancelar')) {
-                    log(`⚡ Instant Up Next trigger: ${sel}`);
-                    triggerDeepClick(btn);
-                    return true;
-                }
-            }
-        }
-
-        // 2. Scan all overlay / end-screen containers for playable action buttons
-        const overlayContainers = Array.from(
-            document.querySelectorAll(
-                'div[data-purpose*="up-next"], div[class*="up-next"], div[class*="end-screen"], div[class*="autoplay"], div[class*="playback-overlay"], [data-purpose="video-controls"]'
-            )
-        );
-
-        for (const container of overlayContainers) {
-            const candidateButtons = Array.from(container.querySelectorAll('button, a[href*="/lecture/"]'));
-            for (const b of candidateButtons) {
-                const text = (b.textContent || b.getAttribute('aria-label') || '').toLowerCase();
-                if (!text.includes('cancel') && !text.includes('cancelar') && !b.disabled) {
-                    log('⚡ Instant Up Next trigger: Container action button');
-                    triggerDeepClick(b);
-                    return true;
-                }
-            }
-        }
-
-        // 3. Player bottom control bar "Go to next item" button
-        const exactSelectors = [
+        // Priority 1: Native player navigation "Go to next item" button (100% reliable, never toggles replay)
+        const playerNextSelectors = [
             'button[data-purpose="go-to-next-item"]',
             'button[data-purpose="next-lecture-button"]',
             'a[data-purpose="go-to-next-item"]',
             'a[data-purpose="next-lecture-button"]',
             'button[data-purpose="next-item"]',
             'a[data-purpose="next-item"]',
+            'button[aria-label*="Next item" i]',
+            'button[aria-label*="Next lecture" i]',
+            'button[aria-label*="Siguiente lección" i]',
+            'button[aria-label*="Siguiente elemento" i]',
         ];
 
-        for (const sel of exactSelectors) {
+        for (const sel of playerNextSelectors) {
             const btn = document.querySelector(sel);
-            if (btn && !btn.disabled) {
-                log(`⚡ Triggered player next button (${sel})`);
+            if (btn && !btn.disabled && btn.offsetParent !== null) {
+                log(`⚡ Triggered player next item button (${sel})`);
                 triggerDeepClick(btn);
                 return true;
             }
         }
 
-        // 4. Text match fallback for on-screen "Up next" / "Siguiente" headers
+        // Priority 2: Explicit "Up Next" overlay play/CTA buttons (strictly must contain 'next' or 'siguiente')
+        const upNextSelectors = [
+            'button[data-purpose="play-next-button"]',
+            'button[data-purpose="up-next-play-button"]',
+            'button[data-purpose="up-next-cta"]',
+            'button[data-purpose*="play-next"]',
+            'button[data-purpose*="up-next"]',
+            'a[data-purpose*="up-next"]',
+            'div[data-purpose="up-next"] button:not([class*="cancel"])',
+            'div[class*="up-next"] button:not([class*="cancel"])',
+            'div[class*="end-screen"] button:not([class*="cancel"])',
+            'div[class*="autoplay"] button:not([class*="cancel"])',
+            'button[aria-label*="Play next" i]',
+            'button[aria-label*="Reproducir siguiente" i]',
+            'button[aria-label*="Siguiente" i]',
+        ];
+
+        for (const sel of upNextSelectors) {
+            const btn = document.querySelector(sel);
+            if (btn && !btn.disabled && btn.offsetParent !== null) {
+                const label = (btn.textContent || btn.getAttribute('aria-label') || '').toLowerCase();
+                const purpose = (btn.getAttribute('data-purpose') || '').toLowerCase();
+                // Ensure this is not the generic video play/pause toggle button
+                if (purpose === 'play-button' || purpose === 'pause-button') continue;
+                if (!label.includes('cancel') && !label.includes('cancelar')) {
+                    log(`⚡ Instant Up Next overlay trigger: ${sel}`);
+                    triggerDeepClick(btn);
+                    return true;
+                }
+            }
+        }
+
+        // Priority 3: Text match fallback for on-screen "Up next" / "Siguiente" cards
         const headings = Array.from(document.querySelectorAll('h2, h3, h4, span, div'));
         for (const el of headings) {
             if (el.children.length === 0) {
                 const t = el.textContent?.trim().toLowerCase();
                 if (t === 'up next' || t === 'siguiente' || t === 'reproducir a continuación') {
-                    const card = el.closest('div[class*="card"], div[class*="container"], div[class*="overlay"], div') || el.parentElement;
-                    const actionBtn = card?.querySelector('button:not([class*="cancel"]), a[href*="/lecture/"]');
+                    const card = el.closest('div[class*="card"], div[class*="container"], div[class*="overlay"], div[data-purpose*="up-next"]') || el.parentElement;
+                    const actionBtn = card?.querySelector('button:not([class*="cancel"]):not([data-purpose="play-button"]), a[href*="/lecture/"]');
                     if (actionBtn && !actionBtn.disabled) {
                         log('⚡ Triggered button beside "Up next" header');
                         triggerDeepClick(actionBtn);
@@ -283,13 +269,6 @@
                     }
                 }
             }
-        }
-
-        // 5. Fallback: click video element / parent to dismiss pause overlay
-        const vid = getVideoElement();
-        if (vid) {
-            triggerDeepClick(vid);
-            triggerDeepClick(vid.parentElement);
         }
 
         return false;
@@ -705,7 +684,7 @@
             setTimeout(runContinuousProgressionLoop, 1800);
         }
 
-        log('v5.1.0 Instant Up Next & Continuous Watcher Engine ready.');
+        log('v5.2.0 Strict Next-Lecture Navigation Engine ready.');
     }
 
     if (document.readyState === 'loading') {
