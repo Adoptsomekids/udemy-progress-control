@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Udemy Progress Control
 // @namespace    https://github.com/Adoptsomekids/udemy-progress-control
-// @version      5.2.0
+// @version      5.3.0
 // @description  Automates complete Udemy course progression via continuous video fast-forwarding, instant Up Next triggering, and zero scroll jumping.
 // @author       Adoptsomekids
 // @match        https://www.udemy.com/course/*
@@ -195,15 +195,32 @@
     }
 
     /**
-     * Triggers the next lecture instantly by targeting only unambiguous Next/Up-Next buttons,
-     * strictly avoiding the player's play/pause replay button.
+     * Helper to retrieve all unique sequential lecture links present in the sidebar DOM.
+     */
+    function getSidebarLectureLinks() {
+        const links = Array.from(document.querySelectorAll('a[href*="/lecture/"]'));
+        const unique = [];
+        const seen = new Set();
+        for (const a of links) {
+            const m = a.href.match(/\/lecture\/(\d+)/);
+            if (m && !seen.has(m[1])) {
+                seen.add(m[1]);
+                unique.push({ id: m[1], href: a.href, element: a });
+            }
+        }
+        return unique;
+    }
+
+    /**
+     * Triggers the next lecture instantly by targeting native player controls,
+     * overlay action buttons, or sequential sidebar links (100% deterministic).
      */
     function clickAnyNextTrigger() {
-        // Priority 1: Native player navigation "Go to next item" button (100% reliable, never toggles replay)
+        // Priority 1: Native player navigation "Go to next item" button (present in all Udemy player skins)
         const playerNextSelectors = [
             'button[data-purpose="go-to-next-item"]',
-            'button[data-purpose="next-lecture-button"]',
             'a[data-purpose="go-to-next-item"]',
+            'button[data-purpose="next-lecture-button"]',
             'a[data-purpose="next-lecture-button"]',
             'button[data-purpose="next-item"]',
             'a[data-purpose="next-item"]',
@@ -215,14 +232,14 @@
 
         for (const sel of playerNextSelectors) {
             const btn = document.querySelector(sel);
-            if (btn && !btn.disabled && btn.offsetParent !== null) {
-                log(`⚡ Triggered player next item button (${sel})`);
+            if (btn && !btn.disabled) {
+                log(`⚡ Triggered player next item (${sel})`);
                 triggerDeepClick(btn);
                 return true;
             }
         }
 
-        // Priority 2: Explicit "Up Next" overlay play/CTA buttons (strictly must contain 'next' or 'siguiente')
+        // Priority 2: Explicit "Up Next" / End-screen overlay play CTA buttons
         const upNextSelectors = [
             'button[data-purpose="play-next-button"]',
             'button[data-purpose="up-next-play-button"]',
@@ -241,10 +258,9 @@
 
         for (const sel of upNextSelectors) {
             const btn = document.querySelector(sel);
-            if (btn && !btn.disabled && btn.offsetParent !== null) {
+            if (btn && !btn.disabled) {
                 const label = (btn.textContent || btn.getAttribute('aria-label') || '').toLowerCase();
                 const purpose = (btn.getAttribute('data-purpose') || '').toLowerCase();
-                // Ensure this is not the generic video play/pause toggle button
                 if (purpose === 'play-button' || purpose === 'pause-button') continue;
                 if (!label.includes('cancel') && !label.includes('cancelar')) {
                     log(`⚡ Instant Up Next overlay trigger: ${sel}`);
@@ -254,20 +270,16 @@
             }
         }
 
-        // Priority 3: Text match fallback for on-screen "Up next" / "Siguiente" cards
-        const headings = Array.from(document.querySelectorAll('h2, h3, h4, span, div'));
-        for (const el of headings) {
-            if (el.children.length === 0) {
-                const t = el.textContent?.trim().toLowerCase();
-                if (t === 'up next' || t === 'siguiente' || t === 'reproducir a continuación') {
-                    const card = el.closest('div[class*="card"], div[class*="container"], div[class*="overlay"], div[data-purpose*="up-next"]') || el.parentElement;
-                    const actionBtn = card?.querySelector('button:not([class*="cancel"]):not([data-purpose="play-button"]), a[href*="/lecture/"]');
-                    if (actionBtn && !actionBtn.disabled) {
-                        log('⚡ Triggered button beside "Up next" header');
-                        triggerDeepClick(actionBtn);
-                        return true;
-                    }
-                }
+        // Priority 3: Direct React click on the next sequential lecture link in the sidebar
+        const currentId = getCurrentLectureId();
+        if (currentId) {
+            const sidebarLectures = getSidebarLectureLinks();
+            const curIdx = sidebarLectures.findIndex((l) => l.id === currentId);
+            if (curIdx !== -1 && curIdx + 1 < sidebarLectures.length) {
+                const nextItem = sidebarLectures[curIdx + 1];
+                log(`⚡ Triggered next sidebar lecture link (ID: ${nextItem.id})`);
+                triggerDeepClick(nextItem.element);
+                return true;
             }
         }
 
@@ -512,6 +524,22 @@
                         if (navWait % 400 === 0) {
                             clickAnyNextTrigger();
                         }
+
+                        // Ultimate fallback: direct hard URL navigation to next lecture if SPA state hung
+                        if (navWait >= 3000 && navWait % 1200 === 0) {
+                            const curLectureId = getCurrentLectureId();
+                            if (curLectureId) {
+                                const allLectures = getSidebarLectureLinks();
+                                const idx = allLectures.findIndex((item) => item.id === curLectureId);
+                                if (idx !== -1 && idx + 1 < allLectures.length) {
+                                    const nextHref = allLectures[idx + 1].href;
+                                    log(`⚡ Direct fallback navigation to next lecture URL: ${nextHref}`);
+                                    sessionStorage.setItem('upc_auto_running', 'course');
+                                    window.location.href = nextHref;
+                                    break;
+                                }
+                            }
+                        }
                     }
 
                     if (!nextLoaded && navWait >= 10000) {
@@ -684,7 +712,7 @@
             setTimeout(runContinuousProgressionLoop, 1800);
         }
 
-        log('v5.2.0 Strict Next-Lecture Navigation Engine ready.');
+        log('v5.3.0 Guaranteed Next-Lecture Navigation Engine ready.');
     }
 
     if (document.readyState === 'loading') {

@@ -25,14 +25,14 @@
 ├── package.json                    # Minimal package metadata & test scripts
 ├── README.md                       # Comprehensive user guide & installation instructions
 ├── CHAT_CONTEXT.md                 # Complete project context, architecture, and bugfix history
-└── udemy-progress-control.user.js   # Production Tampermonkey userscript (v5.2.0)
+└── udemy-progress-control.user.js   # Production Tampermonkey userscript (v5.3.0)
 ```
 
 ## Key Technical Specifications & Metadata
 1. **Tampermonkey Header**:
    - `@name Udemy Progress Control`
    - `@namespace https://github.com/Adoptsomekids/udemy-progress-control`
-   - `@version 5.2.0`
+   - `@version 5.3.0`
    - `@match https://www.udemy.com/course/*`
    - `@match https://*.udemy.com/course/*` (Supports all enterprise subdomains e.g. `ibm-learning.udemy.com`)
    - `@match https://udemy.com/course/*`
@@ -98,6 +98,11 @@
 ### v5.2.0: Strict Next-Item Navigation (Prevented Unpause Replay Glitch)
 - **Disarmed Video Canvas & Play Toggle Selectors**: Removed generic `play-button`, `aria-label="Reproducir"`, and `<video>` canvas fallback clicks that previously caused the finished video to unpause and replay instead of navigating to the next lecture.
 - **Prioritized Player Control Bar Navigation**: Clicks `button[data-purpose="go-to-next-item"]` / `button[data-purpose="next-lecture-button"]` directly, triggering instantaneous clean navigation.
+
+### v5.3.0: Guaranteed 3-Tier Next Navigation (Removed offsetParent & Fragile Text Matches)
+- **Removed `offsetParent !== null` Check**: Allowed synthetic clicks on player control bar next buttons even when controls are auto-hidden by Udemy's player.
+- **Eliminated Fragile Text Match Fallback**: Replaced text searches (which previously clicked unrelated container buttons) with deterministic sequential sidebar link detection (`getSidebarLectureLinks()`).
+- **Direct URL Fallback**: If React route transition is stuck for >3s, automatically navigates via `window.location.href` to the next lecture URL with `sessionStorage` state persistence.
 
 ## Controls & Usage in Browser
 1. **`⚡ Complete Video`**: Seeks the currently active video to the final second and triggers completion.
